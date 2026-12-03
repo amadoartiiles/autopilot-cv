@@ -293,7 +293,10 @@ Valores **provisionales** del esqueleto: se ajustan en A3; el filtrado de candid
 
 ## Seguimiento
 
-Versión **ingenua** del esqueleto (sin memoria entre fotogramas). Se sustituye en J1–J4.
+En la tarea J1 (issue #9) se incorpora la representación completa sobre dos horizontales de
+referencia (`bottom_x`, `top_x` y ángulo derivado) y la agrupación de segmentos de una misma línea.
+La asociación temporal entre fotogramas (J2), el suavizado temporal (J3) y la estimación ante
+pérdida de la marca (J4) se añaden en las siguientes tareas.
 
 ### Interfaz: `TrackedLine` y `RightLineTracker.update`
 
@@ -301,8 +304,17 @@ Versión **ingenua** del esqueleto (sin memoria entre fotogramas). Se sustituye 
 |---|---|
 | **Qué** | `RightLineTracker.update(candidates)` recibe los segmentos de Hough de un fotograma y devuelve un `TrackedLine` (`bottom_x`, `bottom_y`, `top_x`, `top_y`, `status`) o `None` si no hay línea. |
 | **Dónde** | `autopilot/tracking.py` |
-| **Por qué** | La línea se describe por dónde corta dos horizontales de referencia: dos puntos definen la recta (y también su ángulo) y, a diferencia del ángulo solo, distinguen dos líneas casi paralelas como las de la doble marca blanca. Las `y` van dentro de `TrackedLine` para que las filas en píxeles se calculen en un único sitio (el tracker) y el dibujo no repita ese cálculo. Es una `dataclass(frozen=True)`: el resultado de un fotograma no se puede modificar después. `TrackingStatus` distingue línea detectada de estimada (J4). |
+| **Por qué** | La línea se describe por dónde corta dos horizontales de referencia: dos puntos definen la recta (y también su ángulo) y, a diferencia del ángulo solo, distinguen dos líneas casi paralelas como los dos bordes de la marca blanca. Las `y` van dentro de `TrackedLine` para que las filas en píxeles se calculen en un único sitio (el tracker) y el dibujo no repita ese cálculo. Es una `dataclass(frozen=True)`: el resultado de un fotograma no se puede modificar después. `TrackingStatus` distingue línea detectada de estimada (J4). |
 | **Situación del vídeo** | Todos. |
+
+### Técnica: proyección sobre horizontales de referencia y agrupación ponderada por longitud (J1)
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Proyectar cada segmento no horizontal sobre las filas `top_row` y `bottom_row` (`LineCandidate` con `bottom_x`, `top_x`, `angle_degrees` y `total_length`) y fusionar en una única candidata los segmentos que pertenecen a la misma recta, promediando sus cortes ponderados por longitud. |
+| **Dónde** | `autopilot/tracking.py` · `project_segment`, `group_line_candidates`, `merge_line_candidates` |
+| **Por qué** | `HoughLinesP` suele devolver varios segmentos fragmentados o solapados para el mismo borde de la marca vial (media de 12,47 segmentos no horizontales por fotograma en el vídeo completo). Quedarse solo con el segmento más largo desperdicia el resto de fragmentos y aumenta el temblor cuando el segmento ganador cambia de un fotograma a otro. Al ordenarlos de mayor a menor longitud y agruparlos con media ponderada por longitud, los segmentos más largos anclan la recta y aportan más peso que los trazos cortos y ruidosos. En los 3154 fotogramas del vídeo, la agrupación reduce los 12,47 segmentos medios a 3,96 candidatas consolidadas por fotograma (5,21 segmentos fusionados de media en la candidata principal) y baja el temblor mediano sobre un mismo borde (f100–f400) de 0,87 px a 0,65 px. |
+| **Situación del vídeo** | Todos, especialmente discontinua (f1830, donde une los trazos alineados de cada borde en una única candidata) y curvas (f750, f1500, f2600). |
 
 ### `TRACKING_REFERENCE_TOP_ROW = 0.42` y `TRACKING_REFERENCE_BOTTOM_ROW = 0.74`
 
@@ -313,16 +325,49 @@ Versión **ingenua** del esqueleto (sin memoria entre fotogramas). Se sustituye 
 | **Por qué** | Coinciden con los lados superior e inferior de la ROI: es la franja donde hay bordes, así que la línea dibujada cubre justo la zona analizada. Son constantes propias y no las de la ROI para poder moverlas sin tocar la máscara. Se convierten a píxeles con `round(proporción · (alto − 1))`, igual que la ROI. |
 | **Situación del vídeo** | Todos. |
 
+### `TRACKING_GROUP_MAX_BOTTOM_X_RATIO = 0.02` y `TRACKING_GROUP_MAX_TOP_X_RATIO = 0.015`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Separación máxima en `bottom_x` (2 % del ancho: 25,6 px en 1280 p) y en `top_x` (1,5 % del ancho: 19,2 px en 1280 p) para considerar que dos segmentos pertenecen a la misma recta. |
+| **Dónde** | `autopilot/config.py` → `autopilot/tracking.py` · `RightLineTracker.__init__`, `is_same_line_group` |
+| **Por qué** | Se expresan como proporción del ancho del fotograma (`frame_width`) para que no dependan de la resolución. La tolerancia inferior es algo mayor que la superior porque, por perspectiva, la marca vial y la dispersión de Hough ocupan más píxeles cerca del coche que hacia el horizonte. En el vídeo, los fragmentos de un mismo borde de la marca blanca varían en torno a 1–20 px en `bottom_x` y 1–15 px en `top_x`, mientras que los dos bordes paralelos de la banda blanca (izquierdo y derecho) están separados al menos ~35 px en `bottom_x` (vía de salida f2600), ~40 px en recta (f200), ~53 px en el paso inferior (f1200) y ~88 px en la discontinua gruesa (f1830). Con 0,02 / 0,015 se unifican los trozos de cada borde sin mezclar ambos bordes en ninguno de los 1100 primeros fotogramas (0/1100), dejando las dos líneas bien separadas para que J2 siga siempre la izquierda; con valores mayores (p. ej. 0,025 / 0,018 o 35 px) ya empiezan a mezclarse ambos bordes. |
+| **Situación del vídeo** | Todos; límite inferior marcado por el ancho aparente de la marca en vía de salida (f2600) y recta (f200), y dispersión máxima de un mismo borde en discontinua (f1830). |
+
+### `TRACKING_GROUP_MAX_ANGLE_DIFF_DEGREES = 6.0`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Diferencia angular máxima en grados entre un segmento proyectado y un grupo para fusionarlos. |
+| **Dónde** | `autopilot/config.py` → `autopilot/tracking.py` · `is_same_line_group` |
+| **Por qué** | Aunque dos segmentos caigan dentro de la ventana de `(bottom_x, top_x)`, pueden cruzarse en equis con distinta inclinación (por ejemplo, la parte baja de una curva cerrada y la tangente superior que gira bruscamente, donde se han medido diferencias de 6°–8,5° en f1375–f1620 y f2215–f2250). En un mismo borde recto o discontinuo los fragmentos difieren ≤ 3–4°, por lo que 6,0° permite agrupar las pequeñas variaciones de Hough sin mezclar tangentes que se cruzan. |
+| **Situación del vídeo** | Curvas cerradas (f1375–f1620 y f2215–f2250) y vía de salida (f2600). |
+
 ### Funciones de `tracking.py`
 
-- **Selección ingenua:** el segmento más largo (`math.hypot`). En la ROI, la marca derecha suele ser
-  la estructura recta más larga. Falla cuando hay otra más larga (bifurcación, cambio de carril,
-  cebreado): lo resuelve el seguimiento de J1–J4.
-- **`compute_x_at_row`:** prolonga el segmento hasta una fila con la ecuación de la recta que pasa
+- **`compute_x_at_row`:** prolonga un segmento hasta una fila con la ecuación de la recta que pasa
   por sus dos extremos: x = x1 + (fila − y1)·(x2 − x1)/(y2 − y1).
 - **`is_horizontal`:** con y1 = y2 la recta no corta las horizontales de referencia (división por
-  cero), así que esos segmentos se descartan.
-- `frame_width` se guarda pero aún no se usa: es parte de la interfaz para J1–J4.
+  cero), así que esos segmentos se descartan antes de proyectar.
+- **`compute_line_angle_degrees`:** calcula el ángulo de la recta a partir de sus dos cortes
+  mediante `math.degrees(math.atan2(reference_height, bottom_x - top_x))`. Se usa `atan2(dy, dx)`
+  en lugar de `atan(dy / dx)` para evitar divisiones por cero en rectas verticales (`bottom_x ==
+  top_x`, donde devuelve exactamente 90°).
+- **`project_segment`:** convierte un `Segment` en un `LineCandidate` inmutable con `bottom_x`,
+  `top_x`, `angle_degrees` y `total_length`.
+- **`is_same_line_group` y `find_closest_group_index`:** comprueban las tres tolerancias
+  (`bottom_x`, `top_x` y ángulo) y, si varios grupos cumplen, eligen el más cercano en distancia L1
+  (`|Δbottom_x| + |Δtop_x|`).
+- **`merge_line_candidates`:** combina un grupo y un nuevo segmento mediante media ponderada por
+  `total_length` y recalcula el ángulo de la recta resultante. Al ser asociativa, el resultado es
+  equivalente a promediar todos los segmentos del grupo a la vez sin necesidad de estado mutable.
+- **`group_line_candidates`:** ordena los segmentos proyectados de mayor a menor longitud para que
+  los más largos y fiables actúen como semilla de cada grupo.
+- **`RightLineTracker.build_line_candidates` y `update`:** proyectan y agrupan los segmentos del
+  fotograma. Como paso previo a J2 (todavía sin memoria entre fotogramas), `update` elige la
+  candidata consolidada con mayor longitud acumulada (`total_length`). Los saltos entre el borde
+  izquierdo y derecho de la marca blanca o hacia marcas vecinas (bifurcación, cebreado) se
+  resuelven en J2 con la asociación temporal.
 
 ---
 
