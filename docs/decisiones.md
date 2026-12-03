@@ -293,10 +293,10 @@ Valores **provisionales** del esqueleto: se ajustan en A3; el filtrado de candid
 
 ## Seguimiento
 
-En la tarea J1 (issue #9) se incorpora la representación completa sobre dos horizontales de
-referencia (`bottom_x`, `top_x` y ángulo derivado) y la agrupación de segmentos de una misma línea.
-La asociación temporal entre fotogramas (J2), el suavizado temporal (J3) y la estimación ante
-pérdida de la marca (J4) se añaden en las siguientes tareas.
+En J1 (issue #9) pasamos a describir cada segmento por sus cortes con las dos horizontales de
+referencia (`bottom_x`, `top_x` y el ángulo que forman) y juntamos en una sola línea los trozos que
+son del mismo borde. La memoria entre fotogramas (J2), el suavizado (J3) y qué hacer cuando se
+pierde la marca (J4) vienen después.
 
 ### Interfaz: `TrackedLine` y `RightLineTracker.update`
 
@@ -307,14 +307,14 @@ pérdida de la marca (J4) se añaden en las siguientes tareas.
 | **Por qué** | La línea se describe por dónde corta dos horizontales de referencia: dos puntos definen la recta (y también su ángulo) y, a diferencia del ángulo solo, distinguen dos líneas casi paralelas como los dos bordes de la marca blanca. Las `y` van dentro de `TrackedLine` para que las filas en píxeles se calculen en un único sitio (el tracker) y el dibujo no repita ese cálculo. Es una `dataclass(frozen=True)`: el resultado de un fotograma no se puede modificar después. `TrackingStatus` distingue línea detectada de estimada (J4). |
 | **Situación del vídeo** | Todos. |
 
-### Técnica: proyección sobre horizontales de referencia y agrupación ponderada por longitud (J1)
+### Técnica: proyectar sobre dos horizontales y juntar segmentos de la misma línea (J1)
 
 | Campo | Contenido |
 |---|---|
-| **Qué** | Proyectar cada segmento no horizontal sobre las filas `top_row` y `bottom_row` (`LineCandidate` con `bottom_x`, `top_x`, `angle_degrees` y `total_length`) y fusionar en una única candidata los segmentos que pertenecen a la misma recta, promediando sus cortes ponderados por longitud. |
+| **Qué** | Proyectar cada segmento no horizontal hasta `top_row` y `bottom_row` (`LineCandidate` con `bottom_x`, `top_x`, `angle_degrees` y `total_length`) y juntar los que caen cerca haciendo la media de sus cortes ponderada por longitud. |
 | **Dónde** | `autopilot/tracking.py` · `project_segment`, `group_line_candidates`, `merge_line_candidates` |
-| **Por qué** | `HoughLinesP` suele devolver varios segmentos fragmentados o solapados para el mismo borde de la marca vial (media de 12,47 segmentos no horizontales por fotograma en el vídeo completo). Quedarse solo con el segmento más largo desperdicia el resto de fragmentos y aumenta el temblor cuando el segmento ganador cambia de un fotograma a otro. Al ordenarlos de mayor a menor longitud y agruparlos con media ponderada por longitud, los segmentos más largos anclan la recta y aportan más peso que los trazos cortos y ruidosos. En los 3154 fotogramas del vídeo, la agrupación reduce los 12,47 segmentos medios a 3,96 candidatas consolidadas por fotograma (5,21 segmentos fusionados de media en la candidata principal) y baja el temblor mediano sobre un mismo borde (f100–f400) de 0,87 px a 0,65 px. |
-| **Situación del vídeo** | Todos, especialmente discontinua (f1830, donde une los trazos alineados de cada borde en una única candidata) y curvas (f750, f1500, f2600). |
+| **Por qué** | `HoughLinesP` suele partir el mismo borde de la marca en varios segmentos (12,5 segmentos no horizontales de media por fotograma en el vídeo). Quedarse solo con el más largo desaprovecha los demás trozos y hace que la línea tiemble más cuando cambia el segmento ganador. Al ordenar de más largo a más corto y promediar ponderando por longitud, los trozos largos mandan más que los cortos. En los 3154 fotogramas del vídeo pasamos de 12,5 segmentos a unos 4 grupos por fotograma (unos 5 segmentos juntados de media en la línea principal) y el temblor en un mismo borde (f100–f400) baja de 0,87 px a 0,65 px de mediana. |
+| **Situación del vídeo** | Todos; se nota mucho en la discontinua (f1830, donde junta los trazos alineados en una sola línea) y en curvas (f750, f1500, f2600). |
 
 ### `TRACKING_REFERENCE_TOP_ROW = 0.42` y `TRACKING_REFERENCE_BOTTOM_ROW = 0.74`
 
@@ -329,45 +329,42 @@ pérdida de la marca (J4) se añaden en las siguientes tareas.
 
 | Campo | Contenido |
 |---|---|
-| **Qué** | Separación máxima en `bottom_x` (2 % del ancho: 25,6 px en 1280 p) y en `top_x` (1,5 % del ancho: 19,2 px en 1280 p) para considerar que dos segmentos pertenecen a la misma recta. |
+| **Qué** | Distancia máxima en `bottom_x` (2 % del ancho, ~26 px en 1280 p) y en `top_x` (1,5 %, ~19 px) para juntar dos segmentos en el mismo grupo. |
 | **Dónde** | `autopilot/config.py` → `autopilot/tracking.py` · `RightLineTracker.__init__`, `is_same_line_group` |
-| **Por qué** | Se expresan como proporción del ancho del fotograma (`frame_width`) para que no dependan de la resolución. La tolerancia inferior es algo mayor que la superior porque, por perspectiva, la marca vial y la dispersión de Hough ocupan más píxeles cerca del coche que hacia el horizonte. En el vídeo, los fragmentos de un mismo borde de la marca blanca varían en torno a 1–20 px en `bottom_x` y 1–15 px en `top_x`, mientras que los dos bordes paralelos de la banda blanca (izquierdo y derecho) están separados al menos ~35 px en `bottom_x` (vía de salida f2600), ~40 px en recta (f200), ~53 px en el paso inferior (f1200) y ~88 px en la discontinua gruesa (f1830). Con 0,02 / 0,015 se unifican los trozos de cada borde sin mezclar ambos bordes en ninguno de los 1100 primeros fotogramas (0/1100), dejando las dos líneas bien separadas para que J2 siga siempre la izquierda; con valores mayores (p. ej. 0,025 / 0,018 o 35 px) ya empiezan a mezclarse ambos bordes. |
-| **Situación del vídeo** | Todos; límite inferior marcado por el ancho aparente de la marca en vía de salida (f2600) y recta (f200), y dispersión máxima de un mismo borde en discontinua (f1830). |
+| **Por qué** | Van en proporción al ancho (`frame_width`) para que sirvan aunque cambie la resolución. Abajo damos un poco más de margen que arriba porque, por la perspectiva, la marca y los errores de Hough ocupan más píxeles cerca del coche que al fondo. Midiendo el vídeo, los trozos del mismo borde varían 1–20 px abajo y 1–15 px arriba, mientras que los dos bordes de la propia marca blanca (izquierdo y derecho) están separados al menos ~35 px abajo en la vía de salida (f2600), ~40 px en recta (f200), ~53 px en el paso inferior (f1200) y ~88 px en la discontinua gruesa (f1830). Con 0,02 y 0,015 juntamos los trozos de cada borde sin mezclar los dos bordes en ninguno de los primeros 1100 fotogramas (0/1100), así quedan separados para que en J2 sigamos siempre el izquierdo. Si subimos a 0,025 / 0,018 o 35 px ya empiezan a mezclarse. |
+| **Situación del vídeo** | Todos; el límite por arriba lo marca el grosor de la marca en f2600 y f200, y por abajo la dispersión de los trazos en f1830. |
 
 ### `TRACKING_GROUP_MAX_ANGLE_DIFF_DEGREES = 6.0`
 
 | Campo | Contenido |
 |---|---|
-| **Qué** | Diferencia angular máxima en grados entre un segmento proyectado y un grupo para fusionarlos. |
+| **Qué** | Diferencia máxima de ángulo (en grados) entre un segmento y un grupo para juntarlos. |
 | **Dónde** | `autopilot/config.py` → `autopilot/tracking.py` · `is_same_line_group` |
-| **Por qué** | Aunque dos segmentos caigan dentro de la ventana de `(bottom_x, top_x)`, pueden cruzarse en equis con distinta inclinación (por ejemplo, la parte baja de una curva cerrada y la tangente superior que gira bruscamente, donde se han medido diferencias de 6°–8,5° en f1375–f1620 y f2215–f2250). En un mismo borde recto o discontinuo los fragmentos difieren ≤ 3–4°, por lo que 6,0° permite agrupar las pequeñas variaciones de Hough sin mezclar tangentes que se cruzan. |
-| **Situación del vídeo** | Curvas cerradas (f1375–f1620 y f2215–f2250) y vía de salida (f2600). |
+| **Por qué** | Dos segmentos pueden caer dentro del margen de `(bottom_x, top_x)` pero cruzándose en equis: pasa en las curvas cerradas (f1375–f1620 y f2215–f2250), donde la parte baja de la marca y la parte alta que gira difieren entre 6° y 8,5°. En un mismo borde recto o discontinuo los trozos cambian menos de 3–4°, así que con 6° los juntamos bien sin mezclar trozos que se cruzan. |
+| **Situación del vídeo** | Curvas cerradas (f1375–f1620, f2215–f2250) y vía de salida (f2600). |
 
 ### Funciones de `tracking.py`
 
 - **`compute_x_at_row`:** prolonga un segmento hasta una fila con la ecuación de la recta que pasa
   por sus dos extremos: x = x1 + (fila − y1)·(x2 − x1)/(y2 − y1).
-- **`is_horizontal`:** con y1 = y2 la recta no corta las horizontales de referencia (división por
-  cero), así que esos segmentos se descartan antes de proyectar.
-- **`compute_line_angle_degrees`:** calcula el ángulo de la recta a partir de sus dos cortes
-  mediante `math.degrees(math.atan2(reference_height, bottom_x - top_x))`. Se usa `atan2(dy, dx)`
-  en lugar de `atan(dy / dx)` para evitar divisiones por cero en rectas verticales (`bottom_x ==
-  top_x`, donde devuelve exactamente 90°).
-- **`project_segment`:** convierte un `Segment` en un `LineCandidate` inmutable con `bottom_x`,
-  `top_x`, `angle_degrees` y `total_length`.
-- **`is_same_line_group` y `find_closest_group_index`:** comprueban las tres tolerancias
-  (`bottom_x`, `top_x` y ángulo) y, si varios grupos cumplen, eligen el más cercano en distancia L1
-  (`|Δbottom_x| + |Δtop_x|`).
-- **`merge_line_candidates`:** combina un grupo y un nuevo segmento mediante media ponderada por
-  `total_length` y recalcula el ángulo de la recta resultante. Al ser asociativa, el resultado es
-  equivalente a promediar todos los segmentos del grupo a la vez sin necesidad de estado mutable.
-- **`group_line_candidates`:** ordena los segmentos proyectados de mayor a menor longitud para que
-  los más largos y fiables actúen como semilla de cada grupo.
+- **`is_horizontal`:** si y1 = y2 el segmento es horizontal y no corta las filas de referencia
+  (dividiría entre cero), así que se descarta antes de proyectar.
+- **`compute_line_angle_degrees`:** saca el ángulo de la recta a partir de sus dos cortes usando
+  `math.degrees(math.atan2(reference_height, bottom_x - top_x))`. Usamos `atan2` en vez de `atan`
+  porque si la línea es vertical (`bottom_x == top_x`) no divide entre cero y devuelve 90° sin más.
+- **`project_segment`:** pasa un `Segment` de Hough a un `LineCandidate` con `bottom_x`, `top_x`,
+  ángulo y longitud.
+- **`is_same_line_group` y `find_closest_group_index`:** miran si un segmento encaja con un grupo
+  en `bottom_x`, `top_x` y ángulo; si encaja en más de uno, elige el que tenga menor suma de
+  diferencias (`|Δbottom_x| + |Δtop_x|`).
+- **`merge_line_candidates`:** junta un segmento nuevo con un grupo haciendo la media ponderada por
+  longitud de `bottom_x` y `top_x`, suma las longitudes y recalcula el ángulo.
+- **`group_line_candidates`:** ordena primero los segmentos de más largo a más corto para que los
+  más largos abran cada grupo y los cortos se peguen a ellos.
 - **`RightLineTracker.build_line_candidates` y `update`:** proyectan y agrupan los segmentos del
-  fotograma. Como paso previo a J2 (todavía sin memoria entre fotogramas), `update` elige la
-  candidata consolidada con mayor longitud acumulada (`total_length`). Los saltos entre el borde
-  izquierdo y derecho de la marca blanca o hacia marcas vecinas (bifurcación, cebreado) se
-  resuelven en J2 con la asociación temporal.
+  fotograma. Mientras no haya memoria entre fotogramas (J2), `update` se queda con el grupo que más
+  longitud acumula; por eso todavía puede saltar entre el borde izquierdo y el derecho de la marca
+  o hacia otra línea en la bifurcación o el cebreado.
 
 ---
 
