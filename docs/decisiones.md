@@ -387,31 +387,31 @@ vista qué marca seguimos, sobre qué horizontales de referencia se calcula y en
 seguimiento (detectada, estimada o perdida). `visualization.py` no toma decisiones: solo dibuja lo
 que recibe de `RightLineTracker`.
 
-### `DRAW_DETECTED_COLOR_BGR = (0, 255, 0)`, `DRAW_ESTIMATED_COLOR_BGR = (0, 200, 255)` y `DRAW_LOST_COLOR_BGR = (60, 60, 255)`
+### `DRAW_DETECTED_COLOR_BGR = (0, 255, 0)` y `DRAW_ESTIMATED_COLOR_BGR = (0, 200, 255)`
 
 | Campo | Contenido |
 |---|---|
-| **Qué** | Colores por estado en orden BGR: verde para `DETECTED`, ámbar para `ESTIMATED` y rojo claro para `None` (línea perdida). |
-| **Dónde** | `autopilot/config.py` → `autopilot/visualization.py` · `resolve_status_style` |
-| **Por qué** | Código de semáforo inmediato para la defensa: verde (marca real detectada), ámbar (estimación temporal cuando llega J4) y rojo (perdida). Los tres contrastan bien sobre el asfalto gris, la marca blanca y el fondo oscuro de la caja de texto. En perdida usamos `(60, 60, 255)` en vez de rojo puro `(0, 0, 255)` porque un rojo algo más claro se lee mucho mejor sobre fondo oscuro en pantalla y proyector. El orden es BGR porque es el de OpenCV. |
-| **Situación del vídeo** | Todos; `ESTIMATED` se activa en pérdidas breves (J4) y `PERDIDA` cuando no hay línea válida (por ejemplo al soltar la discontinua en el cambio de carril). |
+| **Qué** | Color de la línea seguida en orden BGR: verde para `DETECTED` y ámbar para `ESTIMATED`. Cuando la línea está perdida (`None`) no se dibuja línea. |
+| **Dónde** | `autopilot/config.py` → `autopilot/visualization.py` · `resolve_line_color` |
+| **Por qué** | Permite distinguir al instante una marca real detectada (verde) de una posición estimada en un hueco breve (ámbar, en J4), contrastando ambos colores sobre el asfalto gris y la marca blanca. El orden es BGR porque es el de los fotogramas de OpenCV. |
+| **Situación del vídeo** | Todos; el ámbar se activa en pérdidas breves (J4) y desaparece la línea si se pierde del todo. |
 
-### `DRAW_LINE_THICKNESS = 6` y `DRAW_POINT_RADIUS = 7`
+### `DRAW_LINE_THICKNESS = 6`
 
 | Campo | Contenido |
 |---|---|
-| **Qué** | Grosor en píxeles de la línea seguida (6 px) y radio en píxeles de los dos puntos de corte sobre las horizontales de referencia (7 px). |
+| **Qué** | Grosor en píxeles de la línea seguida. |
 | **Dónde** | `autopilot/config.py` → `autopilot/visualization.py` · `draw_tracked_line` |
-| **Por qué** | A 1280×720 un grosor de 6 px destaca claramente sin tapar del todo la marca blanca que hay debajo, permitiendo comprobar a simple vista si va pegada al borde izquierdo. Los dos círculos de radio 7 px (un poco más anchos que la línea) remarcan exactamente `(bottom_x, bottom_y)` y `(top_x, top_y)` sobre las dos horizontales de referencia. |
+| **Por qué** | A 1280×720 un grosor de 6 px destaca claramente sin tapar del todo la marca blanca que hay debajo, permitiendo comprobar a simple vista si va pegada al borde izquierdo. |
 | **Situación del vídeo** | Todos. |
 
 ### `DRAW_LINE_TYPE = cv2.LINE_AA`
 
 | Campo | Contenido |
 |---|---|
-| **Qué** | Tipo de trazado con antialiasing para líneas, círculos, bordes y texto. |
-| **Dónde** | `autopilot/config.py` → `autopilot/visualization.py` · `draw_reference_rows`, `draw_tracked_line`, `draw_status_banner` |
-| **Por qué** | Suaviza los bordes de líneas inclinadas, círculos y letras. Aquí sí conviene (al contrario que en la máscara de la ROI) porque es solo la imagen de salida para mostrar: ningún cálculo posterior usa estos píxeles. |
+| **Qué** | Tipo de trazado con antialiasing para líneas y texto. |
+| **Dónde** | `autopilot/config.py` → `autopilot/visualization.py` · `draw_reference_rows`, `draw_tracked_line`, `draw_status_text` |
+| **Por qué** | Suaviza los bordes de líneas inclinadas y letras. Aquí sí conviene (al contrario que en la máscara de la ROI) porque es solo la imagen de salida para mostrar: ningún cálculo posterior usa estos píxeles. |
 | **Situación del vídeo** | Todos. |
 
 ### `DRAW_REFERENCE_ROW_COLOR_BGR = (200, 200, 200)` y `DRAW_REFERENCE_ROW_THICKNESS = 1`
@@ -427,27 +427,18 @@ que recibe de `RightLineTracker`.
 
 | Campo | Contenido |
 |---|---|
-| **Qué** | Textos mostrados según el estado: `"Marca derecha: DETECTADA"`, `"Marca derecha: ESTIMADA"` y `"Marca derecha: PERDIDA"`. |
-| **Dónde** | `autopilot/config.py` → `autopilot/visualization.py` · `resolve_status_style` |
-| **Por qué** | Dejan claro en español qué marca se está siguiendo y su estado sin depender solo del color. Además no llevan tildes porque las fuentes Hershey de `cv2.putText` en OpenCV solo dibujan ASCII y pintan `?` con caracteres acentuados. |
+| **Qué** | Textos mostrados según el estado: `"Estado: DETECTADA"`, `"Estado: ESTIMADA"` y `"Estado: PERDIDA"`. |
+| **Dónde** | `autopilot/config.py` → `autopilot/visualization.py` · `resolve_status_text` |
+| **Por qué** | Dejan claro en español el estado del seguimiento sin depender solo del color de la línea. No llevan tildes porque las fuentes Hershey de `cv2.putText` en OpenCV solo dibujan ASCII y pintan `?` con caracteres acentuados. |
 | **Situación del vídeo** | Todos. |
 
-### `DRAW_TEXT_FONT = cv2.FONT_HERSHEY_SIMPLEX`, `DRAW_TEXT_SCALE = 0.75` y `DRAW_TEXT_THICKNESS = 2`
+### `DRAW_TEXT_COLOR_BGR = (240, 240, 240)`, `DRAW_TEXT_FONT = cv2.FONT_HERSHEY_SIMPLEX`, `DRAW_TEXT_SCALE = 0.7`, `DRAW_TEXT_THICKNESS = 2` y `DRAW_TEXT_ORIGIN = (20, 42)`
 
 | Campo | Contenido |
 |---|---|
-| **Qué** | Tipografía sin remates estándar de OpenCV, escala (0,75) y grosor del trazo de las letras (2 px). |
-| **Dónde** | `autopilot/config.py` → `autopilot/visualization.py` · `compute_banner_layout`, `draw_status_banner` |
-| **Por qué** | `FONT_HERSHEY_SIMPLEX` es limpia y fácil de leer en vídeo. Con escala 0,75 y grosor 2 el texto mide unos 300×22 px en 1280×720: se lee sin esfuerzo desde lejos y ocupa poco espacio en la esquina superior izquierda. |
-| **Situación del vídeo** | Todos. |
-
-### `DRAW_BANNER_ORIGIN = (20, 20)`, `DRAW_BANNER_PADDING_PX = 12`, `DRAW_BANNER_BACKGROUND_BGR = (25, 25, 25)` y `DRAW_BANNER_BORDER_THICKNESS = 2`
-
-| Campo | Contenido |
-|---|---|
-| **Qué** | Esquina superior izquierda de la caja de estado (20, 20 px), margen interior (12 px), relleno gris muy oscuro `(25, 25, 25)` y grosor del borde (2 px, pintado en el color del estado). |
-| **Dónde** | `autopilot/config.py` → `autopilot/visualization.py` · `compute_banner_layout`, `draw_status_banner` |
-| **Por qué** | El vídeo ya trae sus propios rótulos abajo a la izquierda y abajo a la derecha, mientras que la esquina superior izquierda es siempre una zona oscurecida sin información de la calzada. Colocar ahí la caja en píxeles fijos (como el grosor de línea y la fuente) mantiene un tamaño legible sin tapar la carretera ni los rótulos originales. El fondo oscuro y el borde en el color del estado aseguran contraste uniforme al sol y en el paso inferior (f1200). |
+| **Qué** | Texto discreto en blanco casi puro, tipografía sin remates estándar de OpenCV, escala 0,7, grosor 2 px y posición `(20, 42)` en la esquina superior izquierda. |
+| **Dónde** | `autopilot/config.py` → `autopilot/visualization.py` · `draw_status_text` |
+| **Por qué** | El vídeo ya trae sus propios rótulos abajo a la izquierda y abajo a la derecha, mientras que la esquina superior izquierda es siempre una zona oscurecida sin información de la calzada. Un texto blanco limpio y sin recuadro mantiene el mismo estilo visual que los rótulos del vídeo, se lee bien tanto al sol como en el paso inferior (f1200) y no añade ruido visual. |
 | **Situación del vídeo** | Todos, incluidos paso inferior (f1200) y tramos soleados. |
 
 ### Llamadas a OpenCV en `visualization.py`
@@ -461,17 +452,6 @@ que recibe de `RightLineTracker`.
   `draw_tracked_line` une `(round(bottom_x), bottom_y)` con `(round(top_x), top_y)`. Las `x` son
   `float` y se redondean con `round` porque OpenCV exige puntos enteros; si un corte cae fuera del
   fotograma (como al empezar el cambio de carril), OpenCV recorta la línea al borde sin error.
-- **`cv2.circle(img=..., center=..., radius=..., color=..., thickness=cv2.FILLED, lineType=...)`:**
-  dibuja los dos círculos rellenos en los cortes con las horizontales de referencia (`cv2.FILLED`
-  equivale a `-1`, relleno sólido).
-- **`cv2.getTextSize(text=..., fontFace=..., fontScale=..., thickness=...)`:** devuelve
-  `((ancho, alto), baseline)` en píxeles antes de pintar, para ajustar la caja exactamente a cada
-  texto (`DETECTADA`, `ESTIMADA`, `PERDIDA`) sin medidas fijas a mano. `baseline` es el margen
-  inferior bajo la línea base del texto.
-- **`cv2.rectangle(img=..., pt1=..., pt2=..., color=..., thickness=...)`:** se llama dos veces en
-  `draw_status_banner`: primero con `thickness=cv2.FILLED` para el fondo oscuro y después con
-  `thickness=DRAW_BANNER_BORDER_THICKNESS` y `lineType=DRAW_LINE_TYPE` para el borde en el color del
-  estado.
 - **`cv2.putText(img=..., text=..., org=..., fontFace=..., fontScale=..., color=..., thickness=..., lineType=...)`:**
-  escribe el texto dentro de la caja. En OpenCV `org` es la esquina **inferior izquierda** de la
-  línea base del texto, por eso la coordenada `y` es `box_top + padding + text_height`.
+  escribe el texto de estado en la esquina superior izquierda. En OpenCV `org` es la esquina
+  **inferior izquierda** de la línea base del texto, por eso `y = 42` deja ~20 px de margen superior.
