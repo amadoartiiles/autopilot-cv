@@ -307,8 +307,9 @@ Valores **provisionales** del esqueleto: se ajustan en A3; el filtrado de candid
 En J1 (issue #9) proyectamos cada segmento sobre las dos horizontales de referencia (`bottom_x`,
 `top_x` y ángulo) y juntamos en un solo grupo los trozos del mismo borde. En J2 (issue #11)
 añadimos memoria del fotograma anterior para asociar la misma línea entre fotogramas y seguir
-siempre el borde izquierdo (menor `bottom_x`) de la doble línea blanca. El suavizado (J3) y la
-estimación al perder la marca (J4) vienen después.
+siempre el borde izquierdo (menor `bottom_x`) de la doble línea blanca. En J3 (issue #15)
+suavizamos `bottom_x` y `top_x` con una media móvil ponderada de los últimos fotogramas. La
+estimación al perder la marca (J4) viene después.
 
 ### Interfaz: `TrackedLine` y `RightLineTracker.update`
 
@@ -409,6 +410,24 @@ estimación al perder la marca (J4) vienen después.
 | **Por qué** | Ambos bordes recorren la misma banda blanca, así que tienen longitudes parecidas: en el 99 % de los fotogramas con doble borde, el izquierdo mide al menos el 51 % del derecho (mediana 101 %). Pedir al menos la mitad (0,5) evita que un trozo corto de ruido o una punta curvada al lado de la marca se confunda con un borde paralelo. Probando la selección inicial de forma independiente en los 3153 fotogramas detectados, elige el borde izquierdo correcto en el 96,6 % de los fotogramas. |
 | **Situación del vídeo** | Todos, en especial adquisición inicial (f0, f1919) y curvas con fragmentos cortos al lado de la marca (f1500, f2200). |
 
+### Técnica: suavizado temporal con media móvil ponderada (J3)
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Guardar las últimas `N` detecciones reales en `line_history` (`collections.deque`) y devolver en `TrackedLine` la media ponderada linealmente (pesos `1, 2, ..., k`) de `bottom_x` y `top_x`. |
+| **Dónde** | `autopilot/tracking.py` · `compute_smoothed_coordinates`, `RightLineTracker.update` |
+| **Por qué** | Aunque J2 elimina los saltos entre bordes, en la discontinua (f1800–f1860) los trazos entran y salen de la ROI y la línea todavía tiembla 4,72 px de mediana (p95 = 11,8 px). Promediar con pesos crecientes `1..k` hace que los fotogramas más recientes manden más (en ventana de 5, el último fotograma pesa 5/15 = 33 % y el más antiguo 1/15 = 7 %), recortando el temblor casi tanto como una media uniforme pero con un ~33 % menos de retraso en curvas y cambio de carril. La asociación de J2 sigue comparando contra la última detección real sin suavizar (`line_history[-1]`) para no meter retraso en la búsqueda, y si se pierde la línea el historial se vacía (`clear()`) para no promediar la marca vieja con la nueva tras el cambio de carril (f1918–f1919). |
+| **Situación del vídeo** | Discontinua (f1800–f1860), recta (f100–f400), curvas cerradas (f2150–f2300) y cambio de carril (f1920–f1980). |
+
+### `TRACKING_SMOOTHING_WINDOW_SIZE = 5`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Número máximo de fotogramas recientes en `line_history` para el suavizado temporal (5 fotogramas ≈ 0,17 s a 30 fps). |
+| **Dónde** | `autopilot/config.py` → `autopilot/tracking.py` · `RightLineTracker.__init__` |
+| **Por qué** | Midiendo el vídeo completo (J2 sin suavizado vs media ponderada lineal con N = 3..10): con N = 5 el temblor en la discontinua (f1800–f1860) baja de 4,72 px a 2,30 px de mediana (p95 de 11,8 px a 4,3 px, −64 %), en la recta (f100–f400) el p95 baja de 4,03 px a 2,28 px (−43 %; máximo 3,8 px) y en todo el vídeo la mediana baja de 1,50 px a 1,06 px (p95 de 7,2 px a 4,5 px, máximo 15,0 px y 0/3151 saltos > 20 px). Al mismo tiempo el retraso respecto a la marca real sigue siendo pequeño: 3,2 px de mediana en la curva cerrada (f2150–f2300), 2,2 px en la vía de salida (f2500–f2700) y 8,7 px en el cambio de carril (f1920–f1980), frente a los 4,7 px / 3,3 px / 13,6 px de una media uniforme con el mismo N = 5. Con N = 3 suaviza menos en la discontinua (p95 = 5,9 px) y con N ≥ 7 el retraso en curvas y cambio de carril ya se nota visualmente (p95 > 25 px). |
+| **Situación del vídeo** | Todos; compromiso medido entre estabilidad en la discontinua (f1800–f1860) y respuesta rápida en curvas (f2150–f2300) y cambio de carril (f1920–f1980). |
+
 ### Funciones de `tracking.py`
 
 - **`compute_x_at_row`:** prolonga un segmento hasta una fila con la ecuación de la recta que pasa
@@ -437,10 +456,14 @@ estimación al perder la marca (J4) vienen después.
   `select_associated_candidate`:** buscan los grupos cercanos a `previous_line`, descartan
   fragmentos minúsculos frente al mejor grupo de la ventana, eligen el más cercano y comprueban que
   no quede en el borde derecho de un par paralelo. Si ninguno encaja, devuelven `None`.
-- **`RightLineTracker.build_line_candidates` y `update`:** proyectan y agrupan los segmentos del
-  fotograma y actualizan `previous_line`. Si se pierde la asociación (como en f1918 durante el
-  cambio de carril), `update` devuelve `None` y borra `previous_line` para buscar de nuevo en toda
-  la ROI al fotograma siguiente; la estimación durante pérdidas breves llega en J4.
+- **`compute_smoothed_coordinates`:** calcula la media ponderada linealmente (`1, 2, ..., k`) de
+  `bottom_x` y `top_x` sobre las detecciones guardadas en `line_history`.
+- **`RightLineTracker.build_line_candidates`, `select_candidate` y `update`:** proyectan y agrupan
+  los segmentos del fotograma, eligen el candidato comparando contra la última detección real
+  (`line_history[-1]`) y devuelven la línea suavizada sobre `line_history`. Si se pierde la
+  asociación (como en f1918 durante el cambio de carril), `update` vacía `line_history` y devuelve
+  `None` para buscar de nuevo en toda la ROI al fotograma siguiente; la estimación durante pérdidas
+  breves llega en J4.
 
 ---
 
