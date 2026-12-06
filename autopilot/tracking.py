@@ -3,6 +3,13 @@ from dataclasses import dataclass
 from enum import Enum, auto
 
 from autopilot.config import (
+    TRACKING_ASSOCIATION_MAX_BOTTOM_X_RATIO,
+    TRACKING_ASSOCIATION_MAX_TOP_X_RATIO,
+    TRACKING_ASSOCIATION_MIN_LENGTH_RATIO,
+    TRACKING_DOUBLE_EDGE_MAX_ANGLE_DIFF_DEGREES,
+    TRACKING_DOUBLE_EDGE_MAX_BOTTOM_X_RATIO,
+    TRACKING_DOUBLE_EDGE_MAX_TOP_X_RATIO,
+    TRACKING_DOUBLE_EDGE_MIN_LENGTH_RATIO,
     TRACKING_GROUP_MAX_ANGLE_DIFF_DEGREES,
     TRACKING_GROUP_MAX_BOTTOM_X_RATIO,
     TRACKING_GROUP_MAX_TOP_X_RATIO,
@@ -32,6 +39,22 @@ class LineCandidate:
     top_x: float
     angle_degrees: float
     total_length: float
+
+
+@dataclass(frozen=True)
+class AssociationTolerance:
+    max_bottom_x_diff: float
+    max_top_x_diff: float
+    min_length_ratio: float
+
+
+@dataclass(frozen=True)
+class DoubleEdgeTolerance:
+    min_bottom_x_diff: float
+    max_bottom_x_diff: float
+    max_top_x_diff: float
+    max_angle_diff: float
+    min_length_ratio: float
 
 
 def compute_reference_row(row_proportion: float, frame_height: int) -> int:
@@ -152,6 +175,111 @@ def group_line_candidates(
     return groups
 
 
+def is_parallel_double_edge(
+    left_candidate: LineCandidate,
+    right_candidate: LineCandidate,
+    tolerance: DoubleEdgeTolerance,
+) -> bool:
+    bottom_x_separation = right_candidate.bottom_x - left_candidate.bottom_x
+    return (
+        tolerance.min_bottom_x_diff <= bottom_x_separation <= tolerance.max_bottom_x_diff
+        and abs(right_candidate.top_x - left_candidate.top_x) <= tolerance.max_top_x_diff
+        and abs(right_candidate.angle_degrees - left_candidate.angle_degrees)
+        <= tolerance.max_angle_diff
+    )
+
+
+def has_parallel_right_edge(
+    candidate: LineCandidate,
+    candidates: list[LineCandidate],
+    tolerance: DoubleEdgeTolerance,
+) -> bool:
+    min_partner_length = candidate.total_length * tolerance.min_length_ratio
+    return any(
+        is_parallel_double_edge(candidate, other, tolerance)
+        and other.total_length >= min_partner_length
+        for other in candidates
+    )
+
+
+def select_left_edge_candidate(
+    candidate: LineCandidate,
+    candidates: list[LineCandidate],
+    tolerance: DoubleEdgeTolerance,
+) -> LineCandidate:
+    if has_parallel_right_edge(candidate, candidates, tolerance):
+        return candidate
+    min_partner_length = candidate.total_length * tolerance.min_length_ratio
+    left_edges = [
+        other
+        for other in candidates
+        if is_parallel_double_edge(other, candidate, tolerance)
+        and other.total_length >= min_partner_length
+    ]
+    if not left_edges:
+        return candidate
+    return max(left_edges, key=get_candidate_total_length)
+
+
+def select_initial_candidate(
+    candidates: list[LineCandidate], double_edge_tolerance: DoubleEdgeTolerance
+) -> LineCandidate:
+    strongest_candidate = max(candidates, key=get_candidate_total_length)
+    return select_left_edge_candidate(strongest_candidate, candidates, double_edge_tolerance)
+
+
+def is_within_association_window(
+    candidate: LineCandidate,
+    previous_line: LineCandidate,
+    tolerance: AssociationTolerance,
+) -> bool:
+    return (
+        abs(candidate.bottom_x - previous_line.bottom_x) <= tolerance.max_bottom_x_diff
+        and abs(candidate.top_x - previous_line.top_x) <= tolerance.max_top_x_diff
+    )
+
+
+def filter_substantial_candidates(
+    candidates: list[LineCandidate], min_length_ratio: float
+) -> list[LineCandidate]:
+    longest_length = max(candidates, key=get_candidate_total_length).total_length
+    min_required_length = longest_length * min_length_ratio
+    return [candidate for candidate in candidates if candidate.total_length >= min_required_length]
+
+
+def select_closest_candidate(
+    candidates: list[LineCandidate], reference: LineCandidate
+) -> LineCandidate:
+    closest_candidate = candidates[0]
+    closest_distance = compute_candidate_distance(closest_candidate, reference)
+    for candidate in candidates[1:]:
+        distance = compute_candidate_distance(candidate, reference)
+        if distance < closest_distance:
+            closest_distance = distance
+            closest_candidate = candidate
+    return closest_candidate
+
+
+def select_associated_candidate(
+    candidates: list[LineCandidate],
+    previous_line: LineCandidate,
+    association_tolerance: AssociationTolerance,
+    double_edge_tolerance: DoubleEdgeTolerance,
+) -> LineCandidate | None:
+    matching_candidates = [
+        candidate
+        for candidate in candidates
+        if is_within_association_window(candidate, previous_line, association_tolerance)
+    ]
+    if not matching_candidates:
+        return None
+    substantial_candidates = filter_substantial_candidates(
+        matching_candidates, association_tolerance.min_length_ratio
+    )
+    closest_candidate = select_closest_candidate(substantial_candidates, previous_line)
+    return select_left_edge_candidate(closest_candidate, candidates, double_edge_tolerance)
+
+
 class RightLineTracker:
     def __init__(self, frame_width: int, frame_height: int) -> None:
         self.frame_width = frame_width
@@ -161,6 +289,19 @@ class RightLineTracker:
         self.max_bottom_x_diff = TRACKING_GROUP_MAX_BOTTOM_X_RATIO * frame_width
         self.max_top_x_diff = TRACKING_GROUP_MAX_TOP_X_RATIO * frame_width
         self.max_angle_diff = TRACKING_GROUP_MAX_ANGLE_DIFF_DEGREES
+        self.association_tolerance = AssociationTolerance(
+            max_bottom_x_diff=TRACKING_ASSOCIATION_MAX_BOTTOM_X_RATIO * frame_width,
+            max_top_x_diff=TRACKING_ASSOCIATION_MAX_TOP_X_RATIO * frame_width,
+            min_length_ratio=TRACKING_ASSOCIATION_MIN_LENGTH_RATIO,
+        )
+        self.double_edge_tolerance = DoubleEdgeTolerance(
+            min_bottom_x_diff=self.max_bottom_x_diff,
+            max_bottom_x_diff=TRACKING_DOUBLE_EDGE_MAX_BOTTOM_X_RATIO * frame_width,
+            max_top_x_diff=TRACKING_DOUBLE_EDGE_MAX_TOP_X_RATIO * frame_width,
+            max_angle_diff=TRACKING_DOUBLE_EDGE_MAX_ANGLE_DIFF_DEGREES,
+            min_length_ratio=TRACKING_DOUBLE_EDGE_MIN_LENGTH_RATIO,
+        )
+        self.previous_line: LineCandidate | None = None
 
     def build_line_candidates(self, candidates: list[Segment]) -> list[LineCandidate]:
         projected_segments = [
@@ -179,12 +320,26 @@ class RightLineTracker:
     def update(self, candidates: list[Segment]) -> TrackedLine | None:
         grouped_candidates = self.build_line_candidates(candidates)
         if not grouped_candidates:
+            self.previous_line = None
             return None
-        strongest_candidate = max(grouped_candidates, key=get_candidate_total_length)
+        if self.previous_line is None:
+            selected_candidate: LineCandidate | None = select_initial_candidate(
+                grouped_candidates, self.double_edge_tolerance
+            )
+        else:
+            selected_candidate = select_associated_candidate(
+                grouped_candidates,
+                self.previous_line,
+                self.association_tolerance,
+                self.double_edge_tolerance,
+            )
+        self.previous_line = selected_candidate
+        if selected_candidate is None:
+            return None
         return TrackedLine(
-            bottom_x=strongest_candidate.bottom_x,
+            bottom_x=selected_candidate.bottom_x,
             bottom_y=self.bottom_row,
-            top_x=strongest_candidate.top_x,
+            top_x=selected_candidate.top_x,
             top_y=self.top_row,
             status=TrackingStatus.DETECTED,
         )
