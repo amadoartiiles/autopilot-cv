@@ -105,7 +105,8 @@ tamaño del fotograma, y se aplica en cada fotograma (`apply_region_of_interest`
 
 ## Preprocesado
 
-Valores **provisionales** del esqueleto (fase 0): se ajustan en la tarea A1 de la guía.
+La técnica queda decidida en la tarea A1 (issue #7): gris + suavizado, **sin máscara de color**.
+El tamaño del desenfoque sigue siendo provisional y se ajusta en A2 junto con Canny.
 
 ### Técnica: escala de grises y suavizado gaussiano antes de Canny
 
@@ -113,8 +114,18 @@ Valores **provisionales** del esqueleto (fase 0): se ajustan en la tarea A1 de l
 |---|---|
 | **Qué** | Pasar el fotograma BGR a un canal de intensidad y suavizarlo con un filtro gaussiano. |
 | **Dónde** | `autopilot/preprocessing.py` · `convert_to_grayscale`, `smooth_image` |
-| **Por qué** | Canny trabaja sobre un solo canal, y la marca vial (blanca) se distingue del asfalto (gris oscuro) por su intensidad. El suavizado quita el ruido de alta frecuencia (textura del asfalto, compresión del vídeo) que Canny convertiría en bordes cortos y falsos. Pendiente de valorar en A1: máscara de color blanco en HLS/HSV (decisión #8). |
-| **Situación del vídeo** | Todos; la sombra (~f1200) es el tramo que más puede exigir cambiarlo. |
+| **Por qué** | Canny trabaja sobre un solo canal, y la marca vial (blanca) se distingue del asfalto (gris oscuro) por su intensidad. El suavizado quita el ruido de alta frecuencia (textura del asfalto, compresión del vídeo) que Canny convertiría en bordes cortos y falsos. Se valoró añadir una máscara de color blanco y se descartó con medidas (ver más abajo). |
+| **Situación del vídeo** | Todos, incluido el paso inferior (~f1180–1260): ahí la marca sigue destacando sobre el asfalto y Canny la detecta sin bordes de sombra. |
+
+### Descartado: máscara de color blanco antes de Canny (A1)
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Quedarse solo con los píxeles de color de marca vial (blanco en HLS) antes de Canny, para que la sombra no generara bordes falsos (decisión #8). |
+| **Medidas** | Valores de L (luminosidad HLS) dentro de la ROI. Marca: 220–240 al sol y 155–190 en el paso inferior. Asfalto: 140–175 al sol, 96–164 en el paso inferior y hasta ~198 (percentil 90) a la salida por sobreexposición (f1270). Saturación: la marca, 40–87; el asfalto, ~15. No hay marcas amarillas en el vídeo. |
+| **Por qué se descarta** | 1) **No hace falta**: f1200 no es una sombra proyectada sino un paso inferior; la luz cambia de forma gradual y Canny no marca ningún borde de sombra en f1140–f1290. 2) **Un umbral fijo de L no separa** marca y asfalto: con L ≥ 200, la marca desaparece dentro del paso inferior y a la salida entra medio carril. 3) **El criterio "blanco = saturación baja" no sirve**: aquí la marca está más saturada que el asfalto. 4) **Un umbral adaptativo tampoco mejora el resultado**: `cv2.adaptiveThreshold` sobre L (media local 51×51, C = −25) separa bien la marca, pero en el vídeo completo (631 fotogramas, 1 de cada 5) Hough pasa de 12,8 a 16,9 segmentos por fotograma y los de inclinación imposible para la marca derecha suben del 10,7 % al 11,5 %. La máscara añade bordes propios en su contorno, y los segmentos imposibles vienen de marcas blancas reales (cebreado, bifurcación), que la máscara conserva. |
+| **Dónde se resuelve** | Los segmentos con inclinación imposible, en el descarte de candidatos (A4). Las manchas cortas del arcén (suciedad, hierba), en Hough (`minLineLength`, A3) y A4. |
+| **Situación del vídeo** | Paso inferior (~f1200), salida del paso inferior (f1270), bifurcación (~f1650) y cebreado (~f2040). |
 
 ### `PREPROCESSING_BLUR_KERNEL_SIZE = (5, 5)`
 
