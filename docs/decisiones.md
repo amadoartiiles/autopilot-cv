@@ -308,8 +308,9 @@ En J1 (issue #9) proyectamos cada segmento sobre las dos horizontales de referen
 `top_x` y ángulo) y juntamos en un solo grupo los trozos del mismo borde. En J2 (issue #11)
 añadimos memoria del fotograma anterior para asociar la misma línea entre fotogramas y seguir
 siempre el borde izquierdo (menor `bottom_x`) de la doble línea blanca. En J3 (issue #15)
-suavizamos `bottom_x` y `top_x` con una media móvil ponderada de los últimos fotogramas. La
-estimación al perder la marca (J4) viene después.
+suavizamos `bottom_x` y `top_x` con una media móvil ponderada de los últimos fotogramas. En J4
+(issue #16) añadimos estimación temporal durante pérdidas breves y recuperación sobre toda la ROI
+cuando la pérdida se prolonga.
 
 ### Interfaz: `TrackedLine` y `RightLineTracker.update`
 
@@ -428,6 +429,24 @@ estimación al perder la marca (J4) viene después.
 | **Por qué** | Midiendo el vídeo completo (J2 sin suavizado vs media ponderada lineal con N = 3..10): con N = 5 el temblor en la discontinua (f1800–f1860) baja de 4,72 px a 2,30 px de mediana (p95 de 11,8 px a 4,3 px, −64 %), en la recta (f100–f400) el p95 baja de 4,03 px a 2,28 px (−43 %; máximo 3,8 px) y en todo el vídeo la mediana baja de 1,50 px a 1,06 px (p95 de 7,2 px a 4,5 px, máximo 15,0 px y 0/3151 saltos > 20 px). Al mismo tiempo el retraso respecto a la marca real sigue siendo pequeño: 3,2 px de mediana en la curva cerrada (f2150–f2300), 2,2 px en la vía de salida (f2500–f2700) y 8,7 px en el cambio de carril (f1920–f1980), frente a los 4,7 px / 3,3 px / 13,6 px de una media uniforme con el mismo N = 5. Con N = 3 suaviza menos en la discontinua (p95 = 5,9 px) y con N ≥ 7 el retraso en curvas y cambio de carril ya se nota visualmente (p95 > 25 px). |
 | **Situación del vídeo** | Todos; compromiso medido entre estabilidad en la discontinua (f1800–f1860) y respuesta rápida en curvas (f2150–f2300) y cambio de carril (f1920–f1980). |
 
+### Técnica: estimación en pérdidas breves y recuperación completa (J4)
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Contar fotogramas consecutivos sin detección (`missed_frames`): hasta `TRACKING_MAX_ESTIMATED_FRAMES` se mantiene la última posición suavizada con estado `TrackingStatus.ESTIMATED`; al superarlo se borra el historial, se devuelve `None` y al fotograma siguiente se vuelve a buscar en toda la ROI. |
+| **Dónde** | `autopilot/tracking.py` · `RightLineTracker.handle_missed_frame`, `RightLineTracker.build_tracked_line`, `RightLineTracker.update` |
+| **Por qué** | En una discontinua o ante un fallo puntual de detección (1–4 fotogramas), descartar el seguimiento al instante haría parpadear la línea y obligaría a reiniciar la búsqueda sin motivo. Manteniendo `line_history` durante unos pocos fotogramas, el sistema salva el hueco en `ESTIMATED` y vuelve a engancharse en `DETECTED` en cuanto reaparece la marca; si en cambio la marca ha desaparecido de verdad (cambio de carril), superar el límite limpia el historial para no dejar una línea fantasma y permite recuperar la marca del nuevo carril en el fotograma siguiente. |
+| **Situación del vídeo** | Huecos breves en la discontinua (f1800–f1860, f1918, f1921) y traspaso de carril con recuperación (f1923–f1928). |
+
+### `TRACKING_MAX_ESTIMATED_FRAMES = 4`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Máximo de fotogramas consecutivos sin detección en los que se mantiene la línea en estado `ESTIMATED` antes de darla por perdida (4 fotogramas ≈ 0,13 s a 30 fps). |
+| **Dónde** | `autopilot/config.py` → `autopilot/tracking.py` · `RightLineTracker.__init__`, `RightLineTracker.handle_missed_frame` |
+| **Por qué** | Tiene dos cotas medidas sobre el vídeo. Por abajo, debe salvar huecos cortos de 1–4 fotogramas (como los cortes de 1 fotograma en f1918 y f1921, o huecos puntuales en la discontinua): en 4 fotogramas la marca real se mueve como máximo ~12 px en recta y ~22 px en la curva más cerrada (f2150–f2300), bien por debajo de la ventana de asociación (~38 px), así que al reaparecer se reasocia sin problema. Por arriba, al probar K = 3..15 en el cambio de carril, con K ≥ 5 la espera es tan larga que en f1928 el borde derecho de la discontinua vieja llega a la antigua posición del izquierdo y lo engancha durante 15 fotogramas más (hasta f1943); con K = 4 estima los 4 fotogramas f1923–f1926, suelta la marca vieja en f1927 (`None`) y recupera directamente el borde izquierdo de la nueva marca continua en f1928. |
+| **Situación del vídeo** | Cambio de carril (f1918–f1928), discontinua (f1800–f1860) y curvas cerradas (f2150–f2300). |
+
 ### Funciones de `tracking.py`
 
 - **`compute_x_at_row`:** prolonga un segmento hasta una fila con la ecuación de la recta que pasa
@@ -458,12 +477,13 @@ estimación al perder la marca (J4) viene después.
   no quede en el borde derecho de un par paralelo. Si ninguno encaja, devuelven `None`.
 - **`compute_smoothed_coordinates`:** calcula la media ponderada linealmente (`1, 2, ..., k`) de
   `bottom_x` y `top_x` sobre las detecciones guardadas en `line_history`.
-- **`RightLineTracker.build_line_candidates`, `select_candidate` y `update`:** proyectan y agrupan
-  los segmentos del fotograma, eligen el candidato comparando contra la última detección real
-  (`line_history[-1]`) y devuelven la línea suavizada sobre `line_history`. Si se pierde la
-  asociación (como en f1918 durante el cambio de carril), `update` vacía `line_history` y devuelve
-  `None` para buscar de nuevo en toda la ROI al fotograma siguiente; la estimación durante pérdidas
-  breves llega en J4.
+- **`RightLineTracker.build_line_candidates`, `select_candidate`, `build_tracked_line`,
+  `handle_missed_frame` y `update`:** proyectan y agrupan los segmentos, eligen el candidato
+  comparando contra la última detección real (`line_history[-1]`) y devuelven la línea suavizada.
+  Si no hay candidato válido, `handle_missed_frame` incrementa `missed_frames`: hasta
+  `max_estimated_frames` devuelve la última línea suavizada como `ESTIMATED`; al superarlo vacía
+  `line_history`, pone `missed_frames` a cero y devuelve `None` para recuperar la línea buscando en
+  toda la ROI al fotograma siguiente.
 
 ---
 
