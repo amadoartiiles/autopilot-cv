@@ -1,4 +1,5 @@
 import math
+from collections import deque
 from dataclasses import dataclass
 from enum import Enum, auto
 
@@ -15,6 +16,7 @@ from autopilot.config import (
     TRACKING_GROUP_MAX_TOP_X_RATIO,
     TRACKING_REFERENCE_BOTTOM_ROW,
     TRACKING_REFERENCE_TOP_ROW,
+    TRACKING_SMOOTHING_WINDOW_SIZE,
 )
 from autopilot.detection import Segment
 
@@ -280,6 +282,17 @@ def select_associated_candidate(
     return select_left_edge_candidate(closest_candidate, candidates, double_edge_tolerance)
 
 
+def compute_smoothed_coordinates(line_history: deque[LineCandidate]) -> tuple[float, float]:
+    total_weight = 0
+    weighted_bottom_x = 0.0
+    weighted_top_x = 0.0
+    for weight, candidate in enumerate(line_history, start=1):
+        weighted_bottom_x += weight * candidate.bottom_x
+        weighted_top_x += weight * candidate.top_x
+        total_weight += weight
+    return weighted_bottom_x / total_weight, weighted_top_x / total_weight
+
+
 class RightLineTracker:
     def __init__(self, frame_width: int, frame_height: int) -> None:
         self.frame_width = frame_width
@@ -301,7 +314,7 @@ class RightLineTracker:
             max_angle_diff=TRACKING_DOUBLE_EDGE_MAX_ANGLE_DIFF_DEGREES,
             min_length_ratio=TRACKING_DOUBLE_EDGE_MIN_LENGTH_RATIO,
         )
-        self.previous_line: LineCandidate | None = None
+        self.line_history: deque[LineCandidate] = deque(maxlen=TRACKING_SMOOTHING_WINDOW_SIZE)
 
     def build_line_candidates(self, candidates: list[Segment]) -> list[LineCandidate]:
         projected_segments = [
@@ -317,29 +330,31 @@ class RightLineTracker:
             self.max_angle_diff,
         )
 
+    def select_candidate(self, grouped_candidates: list[LineCandidate]) -> LineCandidate | None:
+        if not self.line_history:
+            return select_initial_candidate(grouped_candidates, self.double_edge_tolerance)
+        return select_associated_candidate(
+            grouped_candidates,
+            self.line_history[-1],
+            self.association_tolerance,
+            self.double_edge_tolerance,
+        )
+
     def update(self, candidates: list[Segment]) -> TrackedLine | None:
         grouped_candidates = self.build_line_candidates(candidates)
         if not grouped_candidates:
-            self.previous_line = None
+            self.line_history.clear()
             return None
-        if self.previous_line is None:
-            selected_candidate: LineCandidate | None = select_initial_candidate(
-                grouped_candidates, self.double_edge_tolerance
-            )
-        else:
-            selected_candidate = select_associated_candidate(
-                grouped_candidates,
-                self.previous_line,
-                self.association_tolerance,
-                self.double_edge_tolerance,
-            )
-        self.previous_line = selected_candidate
+        selected_candidate = self.select_candidate(grouped_candidates)
         if selected_candidate is None:
+            self.line_history.clear()
             return None
+        self.line_history.append(selected_candidate)
+        smoothed_bottom_x, smoothed_top_x = compute_smoothed_coordinates(self.line_history)
         return TrackedLine(
-            bottom_x=selected_candidate.bottom_x,
+            bottom_x=smoothed_bottom_x,
             bottom_y=self.bottom_row,
-            top_x=selected_candidate.top_x,
+            top_x=smoothed_top_x,
             top_y=self.top_row,
             status=TrackingStatus.DETECTED,
         )
