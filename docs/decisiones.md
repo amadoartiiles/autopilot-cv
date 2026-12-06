@@ -324,7 +324,7 @@ pierde la marca (J4) vienen después.
 |---|---|
 | **Qué** | Proyectar cada segmento no horizontal hasta `top_row` y `bottom_row` (`LineCandidate` con `bottom_x`, `top_x`, `angle_degrees` y `total_length`) y juntar los que caen cerca haciendo la media de sus cortes ponderada por longitud. |
 | **Dónde** | `autopilot/tracking.py` · `project_segment`, `group_line_candidates`, `merge_line_candidates` |
-| **Por qué** | `HoughLinesP` suele partir el mismo borde de la marca en varios segmentos (12,5 segmentos no horizontales de media por fotograma en el vídeo). Quedarse solo con el más largo desaprovecha los demás trozos y hace que la línea tiemble más cuando cambia el segmento ganador. Al ordenar de más largo a más corto y promediar ponderando por longitud, los trozos largos mandan más que los cortos. En los 3154 fotogramas del vídeo pasamos de 12,5 segmentos a unos 4 grupos por fotograma (unos 5 segmentos juntados de media en la línea principal) y el temblor en un mismo borde (f100–f400) baja de 0,87 px a 0,65 px de mediana. |
+| **Por qué** | `HoughLinesP` suele partir el mismo borde de la marca en varios segmentos (12,5 segmentos no horizontales de media por fotograma en el vídeo). Quedarse solo con el más largo desaprovecha los demás trozos y hace que la línea tiemble más cuando cambia el segmento ganador. Al ordenar de más largo a más corto y promediar ponderando por longitud, los trozos largos mandan más que los cortos. En los 3154 fotogramas del vídeo pasamos de 12,5 segmentos a unos 4 grupos por fotograma (unos 5 segmentos juntados de media en la línea principal) y en la recta (f100–f400) el temblor sobre un mismo borde (saltos ≤ 20 px) baja de 0,74 px a 0,63 px de mediana. En contrapartida, mientras `update` siga eligiendo solo por longitud total sin memoria, los cambios entre el borde izquierdo y el derecho (saltos > 20 px) suben de 85/300 (28 %) a 131/300 (44 %) en ese mismo tramo, porque ambos bordes acumulan longitudes parecidas y alternan el máximo; ese efecto se corrige en J2 siguiendo siempre el borde izquierdo. |
 | **Situación del vídeo** | Todos; se nota mucho en la discontinua (f1830, donde junta los trazos alineados en una sola línea) y en curvas (f750, f1500, f2600). |
 
 ### `TRACKING_REFERENCE_TOP_ROW = 0.42` y `TRACKING_REFERENCE_BOTTOM_ROW = 0.74`
@@ -342,15 +342,15 @@ pierde la marca (J4) vienen después.
 |---|---|
 | **Qué** | Distancia máxima en `bottom_x` (2 % del ancho, ~26 px en 1280 p) y en `top_x` (1,5 %, ~19 px) para juntar dos segmentos en el mismo grupo. |
 | **Dónde** | `autopilot/config.py` → `autopilot/tracking.py` · `RightLineTracker.__init__`, `is_same_line_group` |
-| **Por qué** | Van en proporción al ancho (`frame_width`) para que sirvan aunque cambie la resolución. Abajo damos un poco más de margen que arriba porque, por la perspectiva, la marca y los errores de Hough ocupan más píxeles cerca del coche que al fondo. Midiendo el vídeo, los trozos del mismo borde varían 1–20 px abajo y 1–15 px arriba, mientras que los dos bordes de la propia marca blanca (izquierdo y derecho) están separados al menos ~35 px abajo en la vía de salida (f2600), ~40 px en recta (f200), ~53 px en el paso inferior (f1200) y ~88 px en la discontinua gruesa (f1830). Con 0,02 y 0,015 juntamos los trozos de cada borde sin mezclar los dos bordes en ninguno de los primeros 1100 fotogramas (0/1100), así quedan separados para que en J2 sigamos siempre el izquierdo. Si subimos a 0,025 / 0,018 o 35 px ya empiezan a mezclarse. |
-| **Situación del vídeo** | Todos; el límite por arriba lo marca el grosor de la marca en f2600 y f200, y por abajo la dispersión de los trazos en f1830. |
+| **Por qué** | Van en proporción al ancho (`frame_width`) para que sirvan aunque cambie la resolución. Abajo damos un poco más de margen que arriba porque, por la perspectiva, la marca y los errores de Hough ocupan más píxeles cerca del coche que al fondo. Midiendo el vídeo, los trozos del mismo borde varían 1–20 px abajo y 1–15 px arriba, mientras que los dos bordes de la propia marca blanca (izquierdo y derecho) están separados al menos ~35 px abajo en la vía de salida (f2600), ~40 px en recta (f200), ~53 px en el paso inferior (f1200) y ~88 px en la discontinua gruesa (f1830). Con 0,02 y 0,015 juntamos los trozos de cada borde sin mezclar los dos bordes en ninguno de los primeros 1100 fotogramas (0/1100), ni en la discontinua (0/61 en f1800–f1860) ni en la vía de salida (0/201 en f2500–f2700), así quedan separados para que en J2 sigamos siempre el izquierdo. Si subimos a 0,025 / 0,018 o 35 px ya empiezan a mezclarse. |
+| **Situación del vídeo** | Todos; el valor máximo lo marca el grosor de la marca en f2600 y f200, y el mínimo la dispersión de los trazos en f1830. |
 
 ### `TRACKING_GROUP_MAX_ANGLE_DIFF_DEGREES = 6.0`
 
 | Campo | Contenido |
 |---|---|
 | **Qué** | Diferencia máxima de ángulo (en grados) entre un segmento y un grupo para juntarlos. |
-| **Dónde** | `autopilot/config.py` → `autopilot/tracking.py` · `is_same_line_group` |
+| **Dónde** | `autopilot/config.py` → `autopilot/tracking.py` · `RightLineTracker.__init__`, `is_same_line_group` |
 | **Por qué** | Dos segmentos pueden caer dentro del margen de `(bottom_x, top_x)` pero cruzándose en equis: pasa en las curvas cerradas (f1375–f1620 y f2215–f2250), donde la parte baja de la marca y la parte alta que gira difieren entre 6° y 8,5°. En un mismo borde recto o discontinuo los trozos cambian menos de 3–4°, así que con 6° los juntamos bien sin mezclar trozos que se cruzan. |
 | **Situación del vídeo** | Curvas cerradas (f1375–f1620, f2215–f2250) y vía de salida (f2600). |
 
@@ -374,8 +374,9 @@ pierde la marca (J4) vienen después.
   más largos abran cada grupo y los cortos se peguen a ellos.
 - **`RightLineTracker.build_line_candidates` y `update`:** proyectan y agrupan los segmentos del
   fotograma. Mientras no haya memoria entre fotogramas (J2), `update` se queda con el grupo que más
-  longitud acumula; por eso todavía puede saltar entre el borde izquierdo y el derecho de la marca
-  o hacia otra línea en la bifurcación o el cebreado.
+  longitud acumula; como el borde izquierdo y el derecho de la marca blanca acumulan longitudes
+  parecidas, alterna entre ambos con frecuencia (44 % de los fotogramas en la recta f100–f400) y
+  también puede saltar hacia otra línea en la bifurcación o el cebreado.
 
 ---
 
