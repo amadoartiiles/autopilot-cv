@@ -78,12 +78,12 @@ def is_same_line_group(
     group: LineCandidate,
     max_bottom_x_diff: float,
     max_top_x_diff: float,
+    max_angle_diff: float,
 ) -> bool:
     return (
         abs(candidate.bottom_x - group.bottom_x) <= max_bottom_x_diff
         and abs(candidate.top_x - group.top_x) <= max_top_x_diff
-        and abs(candidate.angle_degrees - group.angle_degrees)
-        <= TRACKING_GROUP_MAX_ANGLE_DIFF_DEGREES
+        and abs(candidate.angle_degrees - group.angle_degrees) <= max_angle_diff
     )
 
 
@@ -114,11 +114,14 @@ def find_closest_group_index(
     groups: list[LineCandidate],
     max_bottom_x_diff: float,
     max_top_x_diff: float,
+    max_angle_diff: float,
 ) -> int | None:
     closest_index: int | None = None
     closest_distance = math.inf
     for index, group in enumerate(groups):
-        if not is_same_line_group(candidate, group, max_bottom_x_diff, max_top_x_diff):
+        if not is_same_line_group(
+            candidate, group, max_bottom_x_diff, max_top_x_diff, max_angle_diff
+        ):
             continue
         distance = compute_candidate_distance(candidate, group)
         if distance < closest_distance:
@@ -132,11 +135,14 @@ def group_line_candidates(
     reference_height: int,
     max_bottom_x_diff: float,
     max_top_x_diff: float,
+    max_angle_diff: float,
 ) -> list[LineCandidate]:
     ordered_segments = sorted(projected_segments, key=get_candidate_total_length, reverse=True)
     groups: list[LineCandidate] = []
     for candidate in ordered_segments:
-        group_index = find_closest_group_index(candidate, groups, max_bottom_x_diff, max_top_x_diff)
+        group_index = find_closest_group_index(
+            candidate, groups, max_bottom_x_diff, max_top_x_diff, max_angle_diff
+        )
         if group_index is None:
             groups.append(candidate)
         else:
@@ -154,6 +160,7 @@ class RightLineTracker:
         self.reference_height = self.bottom_row - self.top_row
         self.max_bottom_x_diff = TRACKING_GROUP_MAX_BOTTOM_X_RATIO * frame_width
         self.max_top_x_diff = TRACKING_GROUP_MAX_TOP_X_RATIO * frame_width
+        self.max_angle_diff = TRACKING_GROUP_MAX_ANGLE_DIFF_DEGREES
 
     def build_line_candidates(self, candidates: list[Segment]) -> list[LineCandidate]:
         projected_segments = [
@@ -166,6 +173,7 @@ class RightLineTracker:
             self.reference_height,
             self.max_bottom_x_diff,
             self.max_top_x_diff,
+            self.max_angle_diff,
         )
 
     def update(self, candidates: list[Segment]) -> TrackedLine | None:
