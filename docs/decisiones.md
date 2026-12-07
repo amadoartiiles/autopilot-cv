@@ -362,7 +362,7 @@ estimación al perder la marca (J4) viene después.
 |---|---|
 | **Qué** | Guardar en `RightLineTracker` el último candidato seguido (`previous_line`), aceptar solo los candidatos cercanos a esa posición en `(bottom_x, top_x)` y elegir siempre el borde izquierdo (menor `bottom_x`) cuando la marca blanca genera dos bordes paralelos. |
 | **Dónde** | `autopilot/tracking.py` · `RightLineTracker.update`, `select_initial_candidate`, `select_associated_candidate`, `select_left_edge_candidate` |
-| **Por qué** | Al agrupar en J1, los dos bordes de la banda blanca (izquierdo y derecho) acumulan longitudes parecidas y el tracker sin memoria alterna entre ambos (131/300 saltos > 20 px en la recta f100–f400 y 1230/3153 en todo el vídeo), además de saltar a la bifurcación (f1645) o a las flechas pintadas (f2040). Recordar el fotograma anterior impide esos saltos porque la marca real se desplaza poco de un fotograma a otro (mediana 1,5 px y p99 12 px en `bottom_x`), mientras que una bifurcación o una flecha están a más de 85–250 px. Como los dos bordes de la banda blanca son casi paralelos (el ángulo solo no los distingue), al empezar o tras perder la línea buscamos si el grupo más largo tiene un borde paralelo a su izquierda y elegimos ese; también comprobamos ese par al asociar (solo si el elegido no tiene ya un borde paralelo a su derecha, para no saltar desde el borde izquierdo hacia una flecha cercana como en f2382). En los 3154 fotogramas del vídeo los saltos > 20 px bajan de 131/300 a 0/300 en la recta (f100–f400), de 22/100 a 0/100 en la bifurcación (f1600–f1700), de 33/60 a 0/60 en la discontinua (f1800–f1860), de 54/100 a 0/100 en las flechas (f2000–f2100) y de 1230/3153 (39 %) a 10/3151 (0,3 %) en todo el vídeo, con un único fotograma sin detección (f1918, justo cuando la discontinua anterior sale de la ROI en el cambio de carril y al fotograma siguiente se engancha la nueva marca derecha). |
+| **Por qué** | Al agrupar en J1, los dos bordes de la banda blanca (izquierdo y derecho) acumulan longitudes parecidas y el tracker sin memoria alterna entre ambos (131/300 saltos > 20 px en la recta f100–f400 y 1230/3153 en todo el vídeo), además de saltar a la bifurcación (f1645) o a las flechas pintadas (f2040). Recordar el fotograma anterior impide esos saltos porque la marca real se desplaza poco de un fotograma a otro (mediana 1,5 px y p99 12 px en `bottom_x`), mientras que una bifurcación o una flecha están a más de 85–250 px. Como los dos bordes de la banda blanca son casi paralelos (el ángulo solo no los distingue), al empezar o tras perder la línea buscamos si el grupo más largo tiene un borde paralelo a su izquierda y elegimos ese; también comprobamos ese par al asociar (solo si el elegido no tiene ya un borde paralelo a su derecha, para no saltar desde el borde izquierdo hacia una flecha cercana como en f2382). En los 3154 fotogramas del vídeo los saltos > 20 px bajan de 131/300 a 0/300 en la recta (f100–f400), de 22/100 a 0/100 en la bifurcación (f1600–f1700), de 33/60 a 0/60 en la discontinua (f1800–f1860), de 54/100 a 0/100 en las flechas (f2000–f2100) y de 1230/3153 (39 %) a 10/3151 (0,3 %) en todo el vídeo, con un único fotograma sin detección (f1918: en pleno cambio de carril ningún candidato encaja con la discontinua anterior, aunque sigue dentro de la ROI; al buscar de nuevo en toda la ROI, en f1919 se elige la nueva marca derecha). |
 | **Situación del vídeo** | Todos: elimina el baile entre bordes en recta y curvas, evita la bifurcación (f1650) y las flechas (f2020, f2040, f2200, f2382), y suelta la marca vieja para coger la nueva en el cambio de carril (f1918–f1919). |
 
 ### `TRACKING_ASSOCIATION_MAX_BOTTOM_X_RATIO = 0.03` y `TRACKING_ASSOCIATION_MAX_TOP_X_RATIO = 0.025`
@@ -371,7 +371,7 @@ estimación al perder la marca (J4) viene después.
 |---|---|
 | **Qué** | Desplazamiento máximo entre dos fotogramas seguidos en `bottom_x` (3 % del ancho, ~38 px en 1280 p) y en `top_x` (2,5 %, ~32 px) para aceptar un candidato como la misma línea. |
 | **Dónde** | `autopilot/config.py` → `autopilot/tracking.py` · `RightLineTracker.__init__`, `is_within_association_window` |
-| **Por qué** | En el 99 % del vídeo el borde izquierdo se mueve menos de 12 px por fotograma en `bottom_x` y menos de 15 px en `top_x`, pero durante el cambio de carril oblicuo (f1929–f1950) llega a 32 px en `bottom_x` y 27 px en `top_x`. Con 0,03 (~38 px) y 0,025 (~32 px) sigue la marca sin cortes falsos en los 3154 fotogramas (salvo el traspaso real de carril en f1918) y rechaza ramas de bifurcación (> 200 px), flechas (> 85 px) y el carril vecino en el cambio de carril (> 800 px). Probado en barrido `0,025–0,040` × `0,020–0,025`: con `0,020` en `bottom_x` o `top_x` aparecen cortes innecesarios en f1929 y f1950; entre `0,030` y `0,035` el resultado es idéntico. |
+| **Por qué** | En el 99 % del vídeo el borde izquierdo se mueve menos de 12 px por fotograma en `bottom_x` y menos de 15 px en `top_x`, pero durante el cambio de carril oblicuo (f1929–f1950) llega a 32 px en `bottom_x` y 27 px en `top_x`. Con 0,03 (~38 px) y 0,025 (~32 px) sigue la marca sin cortes falsos en los 3154 fotogramas (salvo f1918, durante el cambio de carril) y rechaza ramas de bifurcación (> 200 px), flechas (> 85 px) y el carril vecino en el cambio de carril (> 800 px). Probado en barrido `0,025–0,040` × `0,020–0,025`: con `0,020` en `bottom_x` o `top_x` aparecen cortes innecesarios en f1929 y f1950; entre `0,030` y `0,035` el resultado es idéntico. |
 | **Situación del vídeo** | Cambio de carril (f1918–f1960), paso inferior (f1299), curva cerrada (f1500) y salida (f2459). |
 
 ### `TRACKING_ASSOCIATION_MIN_LENGTH_RATIO = 0.25`
@@ -469,42 +469,76 @@ estimación al perder la marca (J4) viene después.
 
 ## Visualización
 
-Versión mínima del esqueleto: el color por estado y las horizontales de referencia llegan en J5.
+En J5 (issue #13) completamos la superposición sobre el vídeo original para que se distinga a simple
+vista qué marca seguimos, sobre qué horizontales de referencia se calcula y en qué estado está el
+seguimiento (detectada, estimada o perdida). `visualization.py` no toma decisiones: solo dibuja lo
+que recibe de `RightLineTracker`.
 
-### `DRAW_LINE_COLOR_BGR = (0, 255, 0)`
+### `DRAW_DETECTED_COLOR_BGR = (0, 255, 0)` y `DRAW_ESTIMATED_COLOR_BGR = (0, 200, 255)`
 
 | Campo | Contenido |
 |---|---|
-| **Qué** | Color de la línea seguida, en orden BGR (verde). |
-| **Dónde** | `autopilot/config.py` → `autopilot/visualization.py` · `draw_tracking_overlay` |
-| **Por qué** | El verde contrasta con el asfalto gris y la marca blanca, y no se confunde con nada del vídeo. El orden es BGR porque es el de los fotogramas de OpenCV. |
-| **Situación del vídeo** | Todos. |
+| **Qué** | Color de la línea seguida en orden BGR: verde para `DETECTED` y ámbar para `ESTIMATED`. Cuando la línea está perdida (`None`) no se dibuja línea. |
+| **Dónde** | `autopilot/config.py` → `autopilot/visualization.py` · `resolve_line_color` |
+| **Por qué** | Permite distinguir al instante una marca real detectada (verde) de una posición estimada en un hueco breve (ámbar, en J4), contrastando ambos colores sobre el asfalto gris y la marca blanca. El orden es BGR porque es el de los fotogramas de OpenCV. |
+| **Situación del vídeo** | Todos; el ámbar se activa en pérdidas breves (J4) y desaparece la línea si se pierde del todo. |
 
 ### `DRAW_LINE_THICKNESS = 6`
 
 | Campo | Contenido |
 |---|---|
-| **Qué** | Grosor en píxeles de la línea dibujada. |
-| **Dónde** | `autopilot/config.py` → `autopilot/visualization.py` · `draw_tracking_overlay` |
-| **Por qué** | A 1280×720 se ve claramente sin tapar del todo la marca que hay debajo, así que se puede comprobar a simple vista si coincide. |
+| **Qué** | Grosor en píxeles de la línea seguida. |
+| **Dónde** | `autopilot/config.py` → `autopilot/visualization.py` · `draw_tracked_line` |
+| **Por qué** | A 1280×720 un grosor de 6 px destaca claramente sin tapar del todo la marca blanca que hay debajo, permitiendo comprobar a simple vista si va pegada al borde izquierdo. |
 | **Situación del vídeo** | Todos. |
 
 ### `DRAW_LINE_TYPE = cv2.LINE_AA`
 
 | Campo | Contenido |
 |---|---|
-| **Qué** | Dibujo con antialiasing. |
-| **Dónde** | `autopilot/config.py` → `autopilot/visualization.py` · `draw_tracking_overlay` |
-| **Por qué** | Suaviza los bordes de una línea inclinada. Aquí sí conviene (al contrario que en la máscara de la ROI) porque es solo para mostrar: los valores intermedios no se usan para calcular nada. |
+| **Qué** | Tipo de trazado con antialiasing para líneas y texto. |
+| **Dónde** | `autopilot/config.py` → `autopilot/visualization.py` · `draw_reference_rows`, `draw_tracked_line`, `draw_status_text` |
+| **Por qué** | Suaviza los bordes de líneas inclinadas y letras. Aquí sí conviene (al contrario que en la máscara de la ROI) porque es solo la imagen de salida para mostrar: ningún cálculo posterior usa estos píxeles. |
 | **Situación del vídeo** | Todos. |
+
+### `DRAW_REFERENCE_ROW_COLOR_BGR = (200, 200, 200)` y `DRAW_REFERENCE_ROW_THICKNESS = 1`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Color (gris claro) y grosor (1 px) de las dos horizontales de referencia (`top_row` y `bottom_row`). |
+| **Dónde** | `autopilot/config.py` → `autopilot/visualization.py` · `draw_reference_rows` |
+| **Por qué** | Permiten ver en todo momento la franja exacta donde se mide la marca y dónde caen `bottom_x` y `top_x`. Un trazo fino y neutro (1 px en gris claro) se ve tanto sobre la zona oscurecida izquierda como sobre el asfalto sin distraer ni competir con la línea principal. Se dibujan incluso cuando `tracked_line` es `None` (usando `compute_reference_row` de `tracking.py`) para que no parpadeen si se pierde la marca. |
+| **Situación del vídeo** | Todos. |
+
+### `DRAW_STATUS_DETECTED_TEXT`, `DRAW_STATUS_ESTIMATED_TEXT` y `DRAW_STATUS_LOST_TEXT`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Textos mostrados según el estado: `"Estado: DETECTADA"`, `"Estado: ESTIMADA"` y `"Estado: PERDIDA"`. |
+| **Dónde** | `autopilot/config.py` → `autopilot/visualization.py` · `resolve_status_text` |
+| **Por qué** | Dejan claro en español el estado del seguimiento sin depender solo del color de la línea. No llevan tildes porque las fuentes Hershey de `cv2.putText` en OpenCV solo dibujan ASCII y pintan `?` con caracteres acentuados. |
+| **Situación del vídeo** | Todos. |
+
+### `DRAW_TEXT_COLOR_BGR = (240, 240, 240)`, `DRAW_TEXT_FONT = cv2.FONT_HERSHEY_SIMPLEX`, `DRAW_TEXT_SCALE = 0.7`, `DRAW_TEXT_THICKNESS = 2` y `DRAW_TEXT_ORIGIN = (20, 42)`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Texto discreto en blanco casi puro, tipografía sin remates estándar de OpenCV, escala 0,7, grosor 2 px y posición `(20, 42)` en la esquina superior izquierda. |
+| **Dónde** | `autopilot/config.py` → `autopilot/visualization.py` · `draw_status_text` |
+| **Por qué** | El vídeo ya trae sus propios rótulos abajo a la izquierda y abajo a la derecha, mientras que la esquina superior izquierda es siempre una zona oscurecida sin información de la calzada. Un texto blanco limpio y sin recuadro mantiene el mismo estilo visual que los rótulos del vídeo, se lee bien tanto al sol como en el paso inferior (f1200) y no añade ruido visual. |
+| **Situación del vídeo** | Todos, incluidos paso inferior (f1200) y tramos soleados. |
 
 ### Llamadas a OpenCV en `visualization.py`
 
-**`draw_tracking_overlay(frame, tracked_line)`**
-- `frame.copy()`: `cv2.line` dibuja sobre la imagen que recibe; al copiarla, la función es pura y
-  el fotograma original no cambia.
-- `cv2.line(img=..., pt1=..., pt2=..., color=..., thickness=..., lineType=...)`: une el corte con la
-  horizontal inferior y el corte con la superior. Las `x` son `float` y se redondean con `round`
-  porque OpenCV exige puntos enteros. Si un punto cae fuera del fotograma, OpenCV recorta la línea
-  al borde.
-- Si `tracked_line` es `None`, se devuelve la copia sin dibujar nada.
+- **`draw_tracking_overlay(frame, tracked_line)`:** llama a `frame.copy()` al inicio para que todas
+  las operaciones de dibujo pinten sobre la copia y la función sea pura (el fotograma de entrada no
+  se modifica). Calcula las filas con `resolve_reference_rows` (las toma de `tracked_line` si existe
+  o usa `compute_reference_row` si es `None` para no duplicar la fórmula).
+- **`cv2.line(img=..., pt1=..., pt2=..., color=..., thickness=..., lineType=...)`:** en
+  `draw_reference_rows` traza las dos horizontales de `0` a `frame_width - 1`; en
+  `draw_tracked_line` une `(round(bottom_x), bottom_y)` con `(round(top_x), top_y)`. Las `x` son
+  `float` y se redondean con `round` porque OpenCV exige puntos enteros; si un corte cae fuera del
+  fotograma (como al empezar el cambio de carril), OpenCV recorta la línea al borde sin error.
+- **`cv2.putText(img=..., text=..., org=..., fontFace=..., fontScale=..., color=..., thickness=..., lineType=...)`:**
+  escribe el texto de estado en la esquina superior izquierda. En OpenCV `org` es la esquina
+  **inferior izquierda** de la línea base del texto, por eso `y = 42` deja ~20 px de margen superior.
