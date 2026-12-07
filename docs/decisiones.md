@@ -106,7 +106,7 @@ tamaño del fotograma, y se aplica en cada fotograma (`apply_region_of_interest`
 ## Preprocesado
 
 La técnica queda decidida en la tarea A1 (issue #7): gris + suavizado, **sin máscara de color**.
-El tamaño del desenfoque sigue siendo provisional y se ajusta en A2 junto con Canny.
+El tamaño del desenfoque se confirma con medidas en A2 (issue #19), junto con Canny.
 
 ### Técnica: escala de grises y suavizado gaussiano antes de Canny
 
@@ -133,8 +133,8 @@ El tamaño del desenfoque sigue siendo provisional y se ajusta en A2 junto con C
 |---|---|
 | **Qué** | Tamaño (ancho, alto) en píxeles del núcleo gaussiano. |
 | **Dónde** | `autopilot/config.py` → `autopilot/preprocessing.py` · `smooth_image` |
-| **Por qué** | Tiene que ser impar para que el núcleo tenga un píxel central. 5×5 es el valor habitual antes de Canny: quita la textura del asfalto sin emborronar la marca, que mide decenas de píxeles de ancho cerca del coche. 3×3 deja más ruido; 7×7 o más empieza a fundir los trazos lejanos de la discontinua. Provisional. |
-| **Situación del vídeo** | Todos. |
+| **Por qué** | Tiene que ser impar para que el núcleo tenga un píxel central. 5×5 quita textura del asfalto sin emborronar la marca. Comparado con Canny 50/150 en los 28 fotogramas de referencia (ver "Canny"): 3×3 deja más candidatos fuera de la marca (43 frente a 37); 7×7 los baja a 25, pero suaviza tanto los bordes que se pierde marca donde más cuesta verla: en f1900 la parte cubierta cae del 43 % al 32 %. |
+| **Situación del vídeo** | Todos; decide la discontinua en el cambio de carril (f1900). |
 
 ### `PREPROCESSING_BLUR_SIGMA = 0`
 
@@ -161,7 +161,25 @@ El tamaño del desenfoque sigue siendo provisional y se ajusta en A2 junto con C
 
 ## Canny
 
-Valores **provisionales** del esqueleto: se ajustan en la tarea A2.
+Valores confirmados con medidas en la tarea A2 (issue #19).
+
+### Cómo se han medido (A2)
+
+Anotamos a mano el contorno de la marca derecha en 28 fotogramas de todos los tramos. No usamos la
+línea del seguimiento como referencia porque sale de los umbrales que queremos evaluar. Un candidato
+está **en la marca** si queda dentro del contorno con 8 px de tolerancia, y **fuera** si no. La **marca
+cubierta** es el porcentaje de filas de la marca, dentro de la ROI, con algún candidato en la marca.
+En la discontinua no puede llegar al 100 %, porque los huecos entre trazos también cuentan. ROI, Hough y
+el filtro de inclinación no cambian.
+
+Con suavizado 5×5:
+
+| Umbrales (bajo/alto) | Candidatos fuera de la marca | Marca cubierta (media) | Marca cubierta en f1240 | Fotogramas sin candidatos (de 3154) |
+|---|---|---|---|---|
+| **50/150** | **37** | **93,2 %** | **100 %** | **0** |
+| 60/180 | 27 | 92,6 % | 87 % | 0 |
+| 67/200 | 23 | 91,6 % | 77 % | 0 |
+| 83/250 | 18 | 84,0 % | 0 % | 78 |
 
 ### `CANNY_LOW_THRESHOLD = 50` y `CANNY_HIGH_THRESHOLD = 150`
 
@@ -169,8 +187,8 @@ Valores **provisionales** del esqueleto: se ajustan en la tarea A2.
 |---|---|
 | **Qué** | Umbrales de histéresis sobre la magnitud del gradiente. |
 | **Dónde** | `autopilot/config.py` → `autopilot/detection.py` · `detect_edges` |
-| **Por qué** | Un píxel con gradiente por encima de 150 es borde seguro; entre 50 y 150 solo es borde si está conectado a uno seguro; por debajo de 50 se descarta. La proporción 1:3 es la que recomienda Canny (entre 1:2 y 1:3). El contraste marca blanca–asfalto supera con margen el umbral alto, y la histéresis mantiene unido el borde de la marca aunque se debilite a lo lejos. |
-| **Situación del vídeo** | Todos. En la sombra (~f1200) el contraste baja; es el primer tramo que mirar al ajustarlos. |
+| **Por qué** | Un píxel con gradiente por encima de 150 es borde seguro; entre 50 y 150 solo es borde si está conectado a uno seguro; por debajo de 50 se descarta. La proporción 1:3 está en el rango que recomienda Canny (entre 1:2 y 1:3). **Por qué no más altos:** 67/200 deja menos candidatos falsos (23 frente a 37), pero debilita la marca en el paso inferior, y 83/250 la pierde. Además, el ruido que importa no desaparece: con 67/200 la bifurcación (f1650) conserva sus 8 candidatos falsos y la flecha (f2040) pasa de 9 a 7, porque son bordes tan fuertes como la marca. Preferimos conservar la marca y dejar ese ruido a Hough (A3) y al seguimiento. **Por qué no más bajos:** 42/125 da más candidatos falsos (45) sin cubrir más marca (93,0 %). |
+| **Situación del vídeo** | Todos; decide el paso inferior (f1240), donde la marca contrasta menos con el asfalto. |
 
 ### Llamadas a OpenCV en `detection.py` (Canny)
 
