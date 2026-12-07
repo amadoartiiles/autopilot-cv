@@ -185,7 +185,8 @@ Valores **provisionales** del esqueleto: se ajustan en la tarea A2.
 
 ## Hough y candidatos
 
-Valores **provisionales** del esqueleto: se ajustan en A3; el filtrado de candidatos llega en A4.
+Los valores de Hough son **provisionales** (esqueleto) y se ajustan en A3. En A4 descartamos los
+segmentos cuya inclinación no puede ser la de la marca derecha.
 
 ### Técnica: transformada de Hough probabilística (`HoughLinesP`)
 
@@ -241,6 +242,50 @@ Valores **provisionales** del esqueleto: se ajustan en A3; el filtrado de candid
 | **Por qué** | Une los cortes pequeños que deja Canny dentro de una misma marca. Es pequeño frente al hueco entre trazos de la discontinua: unirlos se valorará en A3 junto con el seguimiento. Provisional. |
 | **Situación del vídeo** | Discontinua. |
 
+### Técnica: descartar segmentos por inclinación (A4)
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | De los segmentos de Hough, quedarse solo con los que bajan hacia la derecha con un ángulo respecto a la horizontal de entre 12° y 85°. |
+| **Dónde** | `autopilot/detection.py` · `compute_segment_angle_degrees`, `has_plausible_inclination`, `find_right_line_candidates` |
+| **Por qué** | Por la perspectiva, la marca derecha siempre baja hacia la derecha en la imagen: un segmento casi horizontal o que baja hacia la izquierda no puede ser ella. En los 3154 fotogramas se descarta el 9,1 % de los segmentos (3710 de 40.700), los fotogramas con algún segmento imposible pasan de 879 a 0 y ninguno se queda sin candidatos. Con la asociación de J2 la línea seguida no cambia, porque ya ignora los segmentos alejados de la posición anterior; el filtro evita que se elija uno imposible al empezar o al recuperar la marca, cuando no hay posición anterior. |
+| **Situación del vídeo** | Todos, en especial el arranque y la recuperación en el cambio de carril. |
+
+### `CANDIDATE_MIN_ANGLE_DEGREES = 12`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Ángulo mínimo con la horizontal, en grados, para aceptar un segmento. |
+| **Dónde** | `autopilot/config.py` → `autopilot/detection.py` · `has_plausible_inclination` |
+| **Por qué** | La marca derecha está más tumbada durante el cambio de carril (f1919–f1960), cuando queda lejos a la derecha: la línea seguida baja a 15,8° y sus segmentos a 14°. Con 12° quedan 2° de margen; con 18° ya hay fotogramas sin ningún candidato (f1931). |
+| **Situación del vídeo** | Cambio de carril (f1919–f1960). |
+
+### `CANDIDATE_MAX_ANGLE_DEGREES = 85`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Ángulo máximo con la horizontal, en grados, para aceptar un segmento. Al ser menor de 90°, descarta también los verticales y los que bajan hacia la izquierda. |
+| **Dónde** | `autopilot/config.py` → `autopilot/detection.py` · `has_plausible_inclination` |
+| **Por qué** | La marca se pone casi vertical en la curva de la vía de salida: 79° en f2231. Con 85° quedan 6° de margen; con 75° la línea se desvía más de 40 px en 10 fotogramas (f2229–f2238). |
+| **Situación del vídeo** | Curva de la vía de salida (f2226–f2239). |
+
+### `SEGMENT_ANGLE_PERIOD_DEGREES = 180`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Periodo con el que se repite el ángulo de un segmento, en grados. |
+| **Dónde** | `autopilot/config.py` → `autopilot/detection.py` · `compute_segment_angle_degrees` |
+| **Por qué** | Un segmento no tiene sentido de recorrido: si se intercambian sus extremos, `atan2` da un ángulo 180° distinto. El resto de dividir entre 180 da el mismo valor, de 0° a 180°, en los dos casos. |
+| **Situación del vídeo** | Todos. |
+
+### Funciones de candidatos en `detection.py`
+
+- **`compute_segment_angle_degrees`:** `math.atan2(y2 - y1, x2 - x1)` da el ángulo en radianes;
+  `math.degrees` lo pasa a grados. Se usa `atan2` y no la pendiente `dy / dx` porque no divide entre
+  cero en los verticales. Como en la imagen la `y` crece hacia abajo, entre 0° y 90° el segmento baja
+  hacia la derecha y entre 90° y 180° baja hacia la izquierda.
+- **`has_plausible_inclination`:** comprueba que el ángulo está entre el mínimo y el máximo.
+
 ### Llamadas a OpenCV en `detection.py` (Hough)
 
 **`find_right_line_candidates(edges_in_roi, frame_width)`**
@@ -251,8 +296,8 @@ Valores **provisionales** del esqueleto: se ajustan en A3; el filtrado de candid
   el caso `None` (comprobado el 2026-11-20).
 - Cada fila se convierte en una tupla de `int` de Python: el tipo `Segment` es la interfaz con el
   seguimiento, y así no depende de tipos de NumPy.
-- `frame_width` aún no se usa: forma parte de la interfaz congelada porque el filtrado de A4 lo
-  necesita (posición de la marca derecha respecto al ancho).
+- `frame_width` no se usa: forma parte de la interfaz congelada por si hiciera falta filtrar por
+  posición horizontal, pero en A4 ha bastado con la inclinación.
 
 ---
 
