@@ -360,7 +360,7 @@ estimación al perder la marca (J4) viene después.
 
 | Campo | Contenido |
 |---|---|
-| **Qué** | Guardar en `RightLineTracker` el último candidato seguido (`previous_line`), aceptar solo los candidatos cercanos a esa posición en `(bottom_x, top_x)` y elegir siempre el borde izquierdo (menor `bottom_x`) cuando la marca blanca genera dos bordes paralelos. |
+| **Qué** | Guardar en `RightLineTracker` el historial de candidatos seguidos (`line_history`), usar el último (`line_history[-1]`) para aceptar solo los candidatos cercanos a esa posición en `(bottom_x, top_x)` y elegir siempre el borde izquierdo (menor `bottom_x`) cuando la marca blanca genera dos bordes paralelos. |
 | **Dónde** | `autopilot/tracking.py` · `RightLineTracker.update`, `select_initial_candidate`, `select_associated_candidate`, `select_left_edge_candidate` |
 | **Por qué** | Al agrupar en J1, los dos bordes de la banda blanca (izquierdo y derecho) acumulan longitudes parecidas y el tracker sin memoria alterna entre ambos (131/300 saltos > 20 px en la recta f100–f400 y 1230/3153 en todo el vídeo), además de saltar a la bifurcación (f1645) o a las flechas pintadas (f2040). Recordar el fotograma anterior impide esos saltos porque la marca real se desplaza poco de un fotograma a otro (mediana 1,5 px y p99 12 px en `bottom_x`), mientras que una bifurcación o una flecha están a más de 85–250 px. Como los dos bordes de la banda blanca son casi paralelos (el ángulo solo no los distingue), al empezar o tras perder la línea buscamos si el grupo más largo tiene un borde paralelo a su izquierda y elegimos ese; también comprobamos ese par al asociar (solo si el elegido no tiene ya un borde paralelo a su derecha, para no saltar desde el borde izquierdo hacia una flecha cercana como en f2382). En los 3154 fotogramas del vídeo los saltos > 20 px bajan de 131/300 a 0/300 en la recta (f100–f400), de 22/100 a 0/100 en la bifurcación (f1600–f1700), de 33/60 a 0/60 en la discontinua (f1800–f1860), de 54/100 a 0/100 en las flechas (f2000–f2100) y de 1230/3153 (39 %) a 10/3151 (0,3 %) en todo el vídeo, con un único fotograma sin detección (f1918: en pleno cambio de carril ningún candidato encaja con la discontinua anterior, aunque sigue dentro de la ROI; al buscar de nuevo en toda la ROI, en f1919 se elige la nueva marca derecha). |
 | **Situación del vídeo** | Todos: elimina el baile entre bordes en recta y curvas, evita la bifurcación (f1650) y las flechas (f2020, f2040, f2200, f2382), y suelta la marca vieja para coger la nueva en el cambio de carril (f1918–f1919). |
@@ -450,10 +450,11 @@ estimación al perder la marca (J4) viene después.
   si dos grupos son los bordes izquierdo y derecho de la misma marca blanca. Si el candidato elegido
   ya tiene un borde paralelo a su derecha, se mantiene (ya es el izquierdo); si no, y tiene uno
   paralelo a su izquierda con al menos la mitad de longitud, pasa al izquierdo.
-- **`select_initial_candidate`:** cuando no hay fotograma anterior (`previous_line is None`), parte
+- **`select_initial_candidate`:** cuando no hay fotograma anterior (`line_history` está vacío), parte
   del grupo más largo y aplica `select_left_edge_candidate` para arrancar sobre el borde izquierdo.
 - **`is_within_association_window`, `filter_substantial_candidates`, `select_closest_candidate` y
-  `select_associated_candidate`:** buscan los grupos cercanos a `previous_line`, descartan
+  `select_associated_candidate`:** buscan los grupos cercanos al último candidato (`previous_line`,
+  que recibe `line_history[-1]`), descartan
   fragmentos minúsculos frente al mejor grupo de la ventana, eligen el más cercano y comprueban que
   no quede en el borde derecho de un par paralelo. Si ninguno encaja, devuelven `None`.
 - **`compute_smoothed_coordinates`:** calcula la media ponderada linealmente (`1, 2, ..., k`) de
