@@ -165,8 +165,9 @@ Valores confirmados con medidas en la tarea A2 (issue #19).
 
 ### Cómo se han medido (A2)
 
-Anotamos a mano el contorno de la marca derecha en 28 fotogramas de todos los tramos. No usamos la
-línea del seguimiento como referencia porque sale de los umbrales que queremos evaluar. Un candidato
+El contorno de la marca derecha se anotó con ayuda de IA (Claude) en 28 fotogramas de todos los tramos:
+la IA leyó las coordenadas sobre los fotogramas ampliados con una cuadrícula y comprobó el resultado
+dibujándolo encima. No usamos la línea del seguimiento como referencia porque sale de los umbrales que queremos evaluar. Un candidato
 está **en la marca** si queda dentro del contorno con 8 px de tolerancia, y **fuera** si no. La **marca
 cubierta** es el porcentaje de filas de la marca, dentro de la ROI, con algún candidato en la marca.
 En la discontinua no puede llegar al 100 %, porque los huecos entre trazos también cuentan. ROI, Hough y
