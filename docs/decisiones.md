@@ -429,8 +429,9 @@ dando candidatos, porque son bordes tan largos y marcados como la marca; los des
 En J1 (issue #9) proyectamos cada segmento sobre las dos horizontales de referencia (`bottom_x`,
 `top_x` y ángulo) y juntamos en un solo grupo los trozos del mismo borde. En J2 (issue #11)
 añadimos memoria del fotograma anterior para asociar la misma línea entre fotogramas y seguir
-siempre el borde izquierdo (menor `bottom_x`) de la doble línea blanca. El suavizado (J3) y la
-estimación al perder la marca (J4) vienen después.
+siempre el borde izquierdo (menor `bottom_x`) de la doble línea blanca. En J3 (issue #15)
+suavizamos `bottom_x` y `top_x` con una media móvil ponderada de los últimos fotogramas. La
+estimación al perder la marca (J4) viene después.
 
 ### Interfaz: `TrackedLine` y `RightLineTracker.update`
 
@@ -481,7 +482,7 @@ estimación al perder la marca (J4) vienen después.
 
 | Campo | Contenido |
 |---|---|
-| **Qué** | Guardar en `RightLineTracker` el último candidato seguido (`previous_line`), aceptar solo los candidatos cercanos a esa posición en `(bottom_x, top_x)` y elegir siempre el borde izquierdo (menor `bottom_x`) cuando la marca blanca genera dos bordes paralelos. |
+| **Qué** | Guardar en `RightLineTracker` el historial de candidatos seguidos (`line_history`), usar el último (`line_history[-1]`) para aceptar solo los candidatos cercanos a esa posición en `(bottom_x, top_x)` y elegir siempre el borde izquierdo (menor `bottom_x`) cuando la marca blanca genera dos bordes paralelos. |
 | **Dónde** | `autopilot/tracking.py` · `RightLineTracker.update`, `select_initial_candidate`, `select_associated_candidate`, `select_left_edge_candidate` |
 | **Por qué** | Al agrupar en J1, los dos bordes de la banda blanca (izquierdo y derecho) acumulan longitudes parecidas y el tracker sin memoria alterna entre ambos (131/300 saltos > 20 px en la recta f100–f400 y 1230/3153 en todo el vídeo), además de saltar a la bifurcación (f1645) o a las flechas pintadas (f2040). Recordar el fotograma anterior impide esos saltos porque la marca real se desplaza poco de un fotograma a otro (mediana 1,5 px y p99 12 px en `bottom_x`), mientras que una bifurcación o una flecha están a más de 85–250 px. Como los dos bordes de la banda blanca son casi paralelos (el ángulo solo no los distingue), al empezar o tras perder la línea buscamos si el grupo más largo tiene un borde paralelo a su izquierda y elegimos ese; también comprobamos ese par al asociar (solo si el elegido no tiene ya un borde paralelo a su derecha, para no saltar desde el borde izquierdo hacia una flecha cercana como en f2382). En los 3154 fotogramas del vídeo los saltos > 20 px bajan de 131/300 a 0/300 en la recta (f100–f400), de 22/100 a 0/100 en la bifurcación (f1600–f1700), de 33/60 a 0/60 en la discontinua (f1800–f1860), de 54/100 a 0/100 en las flechas (f2000–f2100) y de 1230/3153 (39 %) a 10/3151 (0,3 %) en todo el vídeo, con un único fotograma sin detección (f1918: en pleno cambio de carril ningún candidato encaja con la discontinua anterior, aunque sigue dentro de la ROI; al buscar de nuevo en toda la ROI, en f1919 se elige la nueva marca derecha). |
 | **Situación del vídeo** | Todos: elimina el baile entre bordes en recta y curvas, evita la bifurcación (f1650) y las flechas (f2020, f2040, f2200, f2382), y suelta la marca vieja para coger la nueva en el cambio de carril (f1918–f1919). |
@@ -531,6 +532,24 @@ estimación al perder la marca (J4) vienen después.
 | **Por qué** | Ambos bordes recorren la misma banda blanca, así que tienen longitudes parecidas: en el 99 % de los fotogramas con doble borde, el izquierdo mide al menos el 51 % del derecho (mediana 101 %). Pedir al menos la mitad (0,5) evita que un trozo corto de ruido o una punta curvada al lado de la marca se confunda con un borde paralelo. Probando la selección inicial de forma independiente en los 3153 fotogramas detectados, elige el borde izquierdo correcto en el 96,6 % de los fotogramas. |
 | **Situación del vídeo** | Todos, en especial adquisición inicial (f0, f1919) y curvas con fragmentos cortos al lado de la marca (f1500, f2200). |
 
+### Técnica: suavizado temporal con media móvil ponderada (J3)
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Guardar las últimas `N` detecciones reales en `line_history` (`collections.deque`) y devolver en `TrackedLine` la media ponderada linealmente (pesos `1, 2, ..., k`) de `bottom_x` y `top_x`. |
+| **Dónde** | `autopilot/tracking.py` · `compute_smoothed_coordinates`, `RightLineTracker.update` |
+| **Por qué** | Aunque J2 elimina los saltos entre bordes, en la discontinua (f1800–f1860) los trazos entran y salen de la ROI y la línea todavía tiembla 4,26 px de mediana (p95 = 12,8 px). Promediar con pesos crecientes `1..k` hace que los fotogramas más recientes manden más (en ventana de 5, el último fotograma pesa 5/15 = 33 % y el más antiguo 1/15 = 7 %), recortando el temblor casi tanto como una media uniforme pero con un ~34 % menos de retraso en curvas y cambio de carril. La asociación de J2 sigue comparando contra la última detección real sin suavizar (`line_history[-1]`) para no meter retraso en la búsqueda, y si se pierde la línea el historial se vacía (`clear()`) para no promediar la marca vieja con la nueva tras el cambio de carril (f1918–f1919). |
+| **Situación del vídeo** | Discontinua (f1800–f1860), recta (f100–f400), curvas cerradas (f2150–f2300) y cambio de carril (f1920–f1980). |
+
+### `TRACKING_SMOOTHING_WINDOW_SIZE = 5`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Número máximo de fotogramas recientes en `line_history` para el suavizado temporal (5 fotogramas ≈ 0,17 s a 30 fps). |
+| **Dónde** | `autopilot/config.py` → `autopilot/tracking.py` · `RightLineTracker.__init__` |
+| **Por qué** | Midiendo el vídeo completo sobre el Hough actual 25/20/15 (J2 sin suavizado vs media ponderada lineal con N = 3..10, en px de `bottom_x`): con N = 5 el temblor en la discontinua (f1800–f1860) baja de 4,26 px a 2,10 px de mediana (p95 de 12,8 px a 4,9 px, −62 %), en la recta (f100–f400) el p95 baja de 3,79 px a 2,17 px (−43 %; máximo 3,9 px) y en todo el vídeo la mediana baja de 1,45 px a 1,01 px (p95 de 6,8 px a 4,45 px, máximo 14,8 px y 0/3151 saltos > 20 px frente a 2/3151 sin suavizar). Al mismo tiempo el retraso mediano respecto a la marca real sigue siendo pequeño: 3,2 px en la curva cerrada (f2150–f2300), 2,1 px en la vía de salida (f2500–f2700) y 8,3 px en el cambio de carril (f1920–f1980), frente a los 4,8 px / 3,1 px / 12,9 px de una media uniforme con el mismo N = 5. Con N = 3 suaviza menos en la discontinua (p95 = 6,2 px) y con N ≥ 7 el temblor apenas mejora (p95 global 4,3 px con N = 7) mientras el retraso crece de forma apreciable: con N = 7 el p95 del retraso sube de 7,0 px a 10,6 px en la curva cerrada (f2150–f2300) y de 17,0 px a 22,1 px en el cambio de carril (f1920–f1980), y a partir de N = 8 supera los 25 px. |
+| **Situación del vídeo** | Todos; compromiso medido entre estabilidad en la discontinua (f1800–f1860) y respuesta rápida en curvas (f2150–f2300) y cambio de carril (f1920–f1980). |
+
 ### Funciones de `tracking.py`
 
 - **`compute_x_at_row`:** prolonga un segmento hasta una fila con la ecuación de la recta que pasa
@@ -553,16 +572,21 @@ estimación al perder la marca (J4) vienen después.
   si dos grupos son los bordes izquierdo y derecho de la misma marca blanca. Si el candidato elegido
   ya tiene un borde paralelo a su derecha, se mantiene (ya es el izquierdo); si no, y tiene uno
   paralelo a su izquierda con al menos la mitad de longitud, pasa al izquierdo.
-- **`select_initial_candidate`:** cuando no hay fotograma anterior (`previous_line is None`), parte
+- **`select_initial_candidate`:** cuando no hay fotograma anterior (`line_history` está vacío), parte
   del grupo más largo y aplica `select_left_edge_candidate` para arrancar sobre el borde izquierdo.
 - **`is_within_association_window`, `filter_substantial_candidates`, `select_closest_candidate` y
-  `select_associated_candidate`:** buscan los grupos cercanos a `previous_line`, descartan
+  `select_associated_candidate`:** buscan los grupos cercanos al último candidato (`previous_line`,
+  que recibe `line_history[-1]`), descartan
   fragmentos minúsculos frente al mejor grupo de la ventana, eligen el más cercano y comprueban que
   no quede en el borde derecho de un par paralelo. Si ninguno encaja, devuelven `None`.
-- **`RightLineTracker.build_line_candidates` y `update`:** proyectan y agrupan los segmentos del
-  fotograma y actualizan `previous_line`. Si se pierde la asociación (como en f1918 durante el
-  cambio de carril), `update` devuelve `None` y borra `previous_line` para buscar de nuevo en toda
-  la ROI al fotograma siguiente; la estimación durante pérdidas breves llega en J4.
+- **`compute_smoothed_coordinates`:** calcula la media ponderada linealmente (`1, 2, ..., k`) de
+  `bottom_x` y `top_x` sobre las detecciones guardadas en `line_history`.
+- **`RightLineTracker.build_line_candidates`, `select_candidate` y `update`:** proyectan y agrupan
+  los segmentos del fotograma, eligen el candidato comparando contra la última detección real
+  (`line_history[-1]`) y devuelven la línea suavizada sobre `line_history`. Si se pierde la
+  asociación (como en f1918 durante el cambio de carril), `update` vacía `line_history` y devuelve
+  `None` para buscar de nuevo en toda la ROI al fotograma siguiente; la estimación durante pérdidas
+  breves llega en J4.
 
 ---
 
