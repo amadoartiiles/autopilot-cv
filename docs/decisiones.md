@@ -106,7 +106,7 @@ tamaño del fotograma, y se aplica en cada fotograma (`apply_region_of_interest`
 ## Preprocesado
 
 La técnica queda decidida en la tarea A1 (issue #7): gris + suavizado, **sin máscara de color**.
-El tamaño del desenfoque sigue siendo provisional y se ajusta en A2 junto con Canny.
+El tamaño del desenfoque se confirma con medidas en A2 (issue #19), junto con Canny.
 
 ### Técnica: escala de grises y suavizado gaussiano antes de Canny
 
@@ -133,8 +133,8 @@ El tamaño del desenfoque sigue siendo provisional y se ajusta en A2 junto con C
 |---|---|
 | **Qué** | Tamaño (ancho, alto) en píxeles del núcleo gaussiano. |
 | **Dónde** | `autopilot/config.py` → `autopilot/preprocessing.py` · `smooth_image` |
-| **Por qué** | Tiene que ser impar para que el núcleo tenga un píxel central. 5×5 es el valor habitual antes de Canny: quita la textura del asfalto sin emborronar la marca, que mide decenas de píxeles de ancho cerca del coche. 3×3 deja más ruido; 7×7 o más empieza a fundir los trazos lejanos de la discontinua. Provisional. |
-| **Situación del vídeo** | Todos. |
+| **Por qué** | Tiene que ser impar para que el núcleo tenga un píxel central. 5×5 quita textura del asfalto sin emborronar la marca. Comparado con Canny 50/150 en los 28 fotogramas de referencia (ver "Canny"): 3×3 deja más candidatos fuera de la marca (43 frente a 37); 7×7 los baja a 25, pero suaviza tanto los bordes que se pierde marca donde más cuesta verla: en f1900 la parte cubierta cae del 43 % al 32 %. |
+| **Situación del vídeo** | Todos; decide la discontinua en el cambio de carril (f1900). |
 
 ### `PREPROCESSING_BLUR_SIGMA = 0`
 
@@ -161,7 +161,26 @@ El tamaño del desenfoque sigue siendo provisional y se ajusta en A2 junto con C
 
 ## Canny
 
-Valores **provisionales** del esqueleto: se ajustan en la tarea A2.
+Valores confirmados con medidas en la tarea A2 (issue #19).
+
+### Cómo se han medido (A2)
+
+El contorno de la marca derecha se anotó con ayuda de IA (Claude) en 28 fotogramas de todos los tramos:
+la IA leyó las coordenadas sobre los fotogramas ampliados con una cuadrícula y comprobó el resultado
+dibujándolo encima. No usamos la línea del seguimiento como referencia porque sale de los umbrales que queremos evaluar. Un candidato
+está **en la marca** si queda dentro del contorno con 8 px de tolerancia, y **fuera** si no. La **marca
+cubierta** es el porcentaje de filas de la marca, dentro de la ROI, con algún candidato en la marca.
+En la discontinua no puede llegar al 100 %, porque los huecos entre trazos también cuentan. ROI, Hough y
+el filtro de inclinación no cambian.
+
+Con suavizado 5×5:
+
+| Umbrales (bajo/alto) | Candidatos fuera de la marca | Marca cubierta (media) | Marca cubierta en f1240 | Fotogramas sin candidatos (de 3154) |
+|---|---|---|---|---|
+| **50/150** | **37** | **93,2 %** | **100 %** | **0** |
+| 60/180 | 27 | 92,6 % | 87 % | 0 |
+| 67/200 | 23 | 91,6 % | 77 % | 0 |
+| 83/250 | 18 | 84,0 % | 0 % | 78 |
 
 ### `CANNY_LOW_THRESHOLD = 50` y `CANNY_HIGH_THRESHOLD = 150`
 
@@ -169,8 +188,8 @@ Valores **provisionales** del esqueleto: se ajustan en la tarea A2.
 |---|---|
 | **Qué** | Umbrales de histéresis sobre la magnitud del gradiente. |
 | **Dónde** | `autopilot/config.py` → `autopilot/detection.py` · `detect_edges` |
-| **Por qué** | Un píxel con gradiente por encima de 150 es borde seguro; entre 50 y 150 solo es borde si está conectado a uno seguro; por debajo de 50 se descarta. La proporción 1:3 es la que recomienda Canny (entre 1:2 y 1:3). El contraste marca blanca–asfalto supera con margen el umbral alto, y la histéresis mantiene unido el borde de la marca aunque se debilite a lo lejos. |
-| **Situación del vídeo** | Todos. En la sombra (~f1200) el contraste baja; es el primer tramo que mirar al ajustarlos. |
+| **Por qué** | Un píxel con gradiente por encima de 150 es borde seguro; entre 50 y 150 solo es borde si está conectado a uno seguro; por debajo de 50 se descarta. La proporción 1:3 está en el rango que recomienda Canny (entre 1:2 y 1:3). **Por qué no más altos:** 67/200 deja menos candidatos falsos (23 frente a 37), pero debilita la marca en el paso inferior, y 83/250 la pierde. Además, el ruido que importa no desaparece: con 67/200 la bifurcación (f1650) conserva sus 8 candidatos falsos y la flecha (f2040) pasa de 9 a 7, porque son bordes tan fuertes como la marca. Preferimos conservar la marca y dejar ese ruido a Hough (A3) y al seguimiento. **Por qué no más bajos:** 42/125 da más candidatos falsos (45) sin cubrir más marca (93,0 %). |
+| **Situación del vídeo** | Todos; decide el paso inferior (f1240), donde la marca contrasta menos con el asfalto. |
 
 ### Llamadas a OpenCV en `detection.py` (Canny)
 
@@ -185,7 +204,8 @@ Valores **provisionales** del esqueleto: se ajustan en la tarea A2.
 
 ## Hough y candidatos
 
-Valores **provisionales** del esqueleto: se ajustan en A3; el filtrado de candidatos llega en A4.
+Los valores de Hough son **provisionales** (esqueleto) y se ajustan en A3. En A4 descartamos los
+segmentos cuya inclinación no puede ser la de la marca derecha.
 
 ### Técnica: transformada de Hough probabilística (`HoughLinesP`)
 
@@ -241,6 +261,50 @@ Valores **provisionales** del esqueleto: se ajustan en A3; el filtrado de candid
 | **Por qué** | Une los cortes pequeños que deja Canny dentro de una misma marca. Es pequeño frente al hueco entre trazos de la discontinua: unirlos se valorará en A3 junto con el seguimiento. Provisional. |
 | **Situación del vídeo** | Discontinua. |
 
+### Técnica: descartar segmentos por inclinación (A4)
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | De los segmentos de Hough, quedarse solo con los que bajan hacia la derecha con un ángulo respecto a la horizontal de entre 12° y 85°. |
+| **Dónde** | `autopilot/detection.py` · `compute_segment_angle_degrees`, `has_plausible_inclination`, `find_right_line_candidates` |
+| **Por qué** | Por la perspectiva, la marca derecha siempre baja hacia la derecha en la imagen: un segmento casi horizontal o que baja hacia la izquierda no puede ser ella. En los 3154 fotogramas se descarta el 9,1 % de los segmentos (3710 de 40.700), los fotogramas con algún segmento imposible pasan de 879 a 0 y ninguno se queda sin candidatos. Con la asociación de J2 la línea seguida no cambia, porque ya ignora los segmentos alejados de la posición anterior; el filtro evita que se elija uno imposible al empezar o al recuperar la marca, cuando no hay posición anterior. |
+| **Situación del vídeo** | Todos, en especial el arranque y la recuperación en el cambio de carril. |
+
+### `CANDIDATE_MIN_ANGLE_DEGREES = 12`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Ángulo mínimo con la horizontal, en grados, para aceptar un segmento. |
+| **Dónde** | `autopilot/config.py` → `autopilot/detection.py` · `has_plausible_inclination` |
+| **Por qué** | La marca derecha está más tumbada durante el cambio de carril (f1919–f1960), cuando queda lejos a la derecha: la línea seguida baja a 15,8° y sus segmentos a 14°. Con 12° quedan 2° de margen; con 18° ya hay fotogramas sin ningún candidato (f1931). |
+| **Situación del vídeo** | Cambio de carril (f1919–f1960). |
+
+### `CANDIDATE_MAX_ANGLE_DEGREES = 85`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Ángulo máximo con la horizontal, en grados, para aceptar un segmento. Al ser menor de 90°, descarta también los verticales y los que bajan hacia la izquierda. |
+| **Dónde** | `autopilot/config.py` → `autopilot/detection.py` · `has_plausible_inclination` |
+| **Por qué** | La marca se pone casi vertical en la curva de la vía de salida: 79° en f2231. Con 85° quedan 6° de margen; con 75° la línea se desvía más de 40 px en 10 fotogramas (f2229–f2238). |
+| **Situación del vídeo** | Curva de la vía de salida (f2226–f2239). |
+
+### `SEGMENT_ANGLE_PERIOD_DEGREES = 180`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Periodo con el que se repite el ángulo de un segmento, en grados. |
+| **Dónde** | `autopilot/config.py` → `autopilot/detection.py` · `compute_segment_angle_degrees` |
+| **Por qué** | Un segmento no tiene sentido de recorrido: si se intercambian sus extremos, `atan2` da un ángulo 180° distinto. El resto de dividir entre 180 da el mismo valor, de 0° a 180°, en los dos casos. |
+| **Situación del vídeo** | Todos. |
+
+### Funciones de candidatos en `detection.py`
+
+- **`compute_segment_angle_degrees`:** `math.atan2(y2 - y1, x2 - x1)` da el ángulo en radianes;
+  `math.degrees` lo pasa a grados. Se usa `atan2` y no la pendiente `dy / dx` porque no divide entre
+  cero en los verticales. Como en la imagen la `y` crece hacia abajo, entre 0° y 90° el segmento baja
+  hacia la derecha y entre 90° y 180° baja hacia la izquierda.
+- **`has_plausible_inclination`:** comprueba que el ángulo está entre el mínimo y el máximo.
+
 ### Llamadas a OpenCV en `detection.py` (Hough)
 
 **`find_right_line_candidates(edges_in_roi, frame_width)`**
@@ -251,8 +315,8 @@ Valores **provisionales** del esqueleto: se ajustan en A3; el filtrado de candid
   el caso `None` (comprobado el 2026-11-20).
 - Cada fila se convierte en una tupla de `int` de Python: el tipo `Segment` es la interfaz con el
   seguimiento, y así no depende de tipos de NumPy.
-- `frame_width` aún no se usa: forma parte de la interfaz congelada porque el filtrado de A4 lo
-  necesita (posición de la marca derecha respecto al ancho).
+- `frame_width` no se usa: forma parte de la interfaz congelada por si hiciera falta filtrar por
+  posición horizontal, pero en A4 ha bastado con la inclinación.
 
 ---
 
@@ -417,7 +481,7 @@ cuando la pérdida se prolonga.
 |---|---|
 | **Qué** | Guardar las últimas `N` detecciones reales en `line_history` (`collections.deque`) y devolver en `TrackedLine` la media ponderada linealmente (pesos `1, 2, ..., k`) de `bottom_x` y `top_x`. |
 | **Dónde** | `autopilot/tracking.py` · `compute_smoothed_coordinates`, `RightLineTracker.update` |
-| **Por qué** | Aunque J2 elimina los saltos entre bordes, en la discontinua (f1800–f1860) los trazos entran y salen de la ROI y la línea todavía tiembla 4,72 px de mediana (p95 = 11,8 px). Promediar con pesos crecientes `1..k` hace que los fotogramas más recientes manden más (en ventana de 5, el último fotograma pesa 5/15 = 33 % y el más antiguo 1/15 = 7 %), recortando el temblor casi tanto como una media uniforme pero con un ~33 % menos de retraso en curvas y cambio de carril. La asociación de J2 sigue comparando contra la última detección real sin suavizar (`line_history[-1]`) para no meter retraso en la búsqueda, y si se pierde la línea el historial se vacía (`clear()`) para no promediar la marca vieja con la nueva tras el cambio de carril (f1918–f1919). |
+| **Por qué** | Aunque J2 elimina los saltos entre bordes, en la discontinua (f1800–f1860) los trazos entran y salen de la ROI y la línea todavía tiembla 4,72 px de mediana (p95 = 10,4 px). Promediar con pesos crecientes `1..k` hace que los fotogramas más recientes manden más (en ventana de 5, el último fotograma pesa 5/15 = 33 % y el más antiguo 1/15 = 7 %), recortando el temblor casi tanto como una media uniforme pero con un ~33 % menos de retraso en curvas y cambio de carril. La asociación de J2 sigue comparando contra la última detección real sin suavizar (`line_history[-1]`) para no meter retraso en la búsqueda, y si se pierde la línea el historial se vacía (`clear()`) para no promediar la marca vieja con la nueva tras el cambio de carril (f1918–f1919). |
 | **Situación del vídeo** | Discontinua (f1800–f1860), recta (f100–f400), curvas cerradas (f2150–f2300) y cambio de carril (f1920–f1980). |
 
 ### `TRACKING_SMOOTHING_WINDOW_SIZE = 5`
@@ -426,7 +490,7 @@ cuando la pérdida se prolonga.
 |---|---|
 | **Qué** | Número máximo de fotogramas recientes en `line_history` para el suavizado temporal (5 fotogramas ≈ 0,17 s a 30 fps). |
 | **Dónde** | `autopilot/config.py` → `autopilot/tracking.py` · `RightLineTracker.__init__` |
-| **Por qué** | Midiendo el vídeo completo (J2 sin suavizado vs media ponderada lineal con N = 3..10): con N = 5 el temblor en la discontinua (f1800–f1860) baja de 4,72 px a 2,30 px de mediana (p95 de 11,8 px a 4,3 px, −64 %), en la recta (f100–f400) el p95 baja de 4,03 px a 2,28 px (−43 %; máximo 3,8 px) y en todo el vídeo la mediana baja de 1,50 px a 1,06 px (p95 de 7,2 px a 4,5 px, máximo 15,0 px y 0/3151 saltos > 20 px). Al mismo tiempo el retraso respecto a la marca real sigue siendo pequeño: 3,2 px de mediana en la curva cerrada (f2150–f2300), 2,2 px en la vía de salida (f2500–f2700) y 8,7 px en el cambio de carril (f1920–f1980), frente a los 4,7 px / 3,3 px / 13,6 px de una media uniforme con el mismo N = 5. Con N = 3 suaviza menos en la discontinua (p95 = 5,9 px) y con N ≥ 7 el retraso en curvas y cambio de carril ya se nota visualmente (p95 > 25 px). |
+| **Por qué** | Midiendo el vídeo completo (J2 sin suavizado vs media ponderada lineal con N = 3..10): con N = 5 el temblor en la discontinua (f1800–f1860) baja de 4,72 px a 2,30 px de mediana (p95 de 10,4 px a 4,1 px, −61 %), en la recta (f100–f400) el p95 baja de 4,02 px a 2,26 px (−44 %; máximo 3,8 px) y en todo el vídeo la mediana baja de 1,51 px a 1,06 px (p95 de 7,2 px a 4,5 px, máximo 15,0 px y 0/3151 saltos > 20 px). Al mismo tiempo el retraso respecto a la marca real sigue siendo pequeño: 3,2 px de mediana en la curva cerrada (f2150–f2300), 2,2 px en la vía de salida (f2500–f2700) y 8,7 px en el cambio de carril (f1920–f1980), frente a los 4,7 px / 3,3 px / 13,6 px de una media uniforme con el mismo N = 5. Con N = 3 suaviza menos en la discontinua (p95 = 5,8 px) y con N ≥ 7 el retraso en curvas y cambio de carril ya se nota visualmente (p95 > 25 px). |
 | **Situación del vídeo** | Todos; compromiso medido entre estabilidad en la discontinua (f1800–f1860) y respuesta rápida en curvas (f2150–f2300) y cambio de carril (f1920–f1980). |
 
 ### Técnica: estimación en pérdidas breves y recuperación completa (J4)
