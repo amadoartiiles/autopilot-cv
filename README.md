@@ -67,6 +67,12 @@ data/autopilot.mp4
 python main.py data/autopilot.mp4
 ```
 
+Para guardar además el vídeo con el resultado superpuesto:
+
+```bash
+python main.py data/autopilot.mp4 --output output/resultado.mp4
+```
+
 ## Estructura
 
 ```

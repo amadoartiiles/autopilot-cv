@@ -352,14 +352,23 @@ dando candidatos, porque son bordes tan largos y marcados como la marca; los des
 | **Por qué** | `cv2.imshow` identifica la ventana por su nombre; usar siempre la misma constante hace que cada fotograma se pinte en la misma ventana en vez de abrir una nueva. |
 | **Situación del vídeo** | Todos. |
 
-### `WINDOW_FRAME_DELAY_MS = 1`
+### Técnica: reproducción a la velocidad del vídeo (A5)
 
 | Campo | Contenido |
 |---|---|
-| **Qué** | Milisegundos que `cv2.waitKey` espera una tecla tras mostrar cada fotograma. |
-| **Dónde** | `autopilot/config.py` → `main.py` · `is_exit_requested` |
-| **Por qué** | `imshow` solo refresca la ventana cuando se llama a `waitKey`. 1 ms es la espera mínima (0 esperaría indefinidamente): el vídeo avanza tan rápido como se procesa. Para verlo a velocidad real habría que esperar ≈ 1000 / 30 fps = 33 ms menos el tiempo de proceso; se decide en A5. |
-| **Situación del vídeo** | Todos. |
+| **Qué** | Tras mostrar `n` fotogramas deben haber pasado `n / fps` segundos desde el inicio; `cv2.waitKey` espera lo que falte para llegar a ese instante. |
+| **Dónde** | `main.py` · `calculate_frame_delay_ms` |
+| **Por qué** | Así se ve a velocidad real. Una espera fija se sumaría al tiempo de proceso, que varía, y el retraso se acumularía; midiendo desde el inicio, cada fotograma corrige el desfase del anterior. |
+| **Situación del vídeo** | Todos. A 30 fps hay 33 ms por fotograma; procesarlo cuesta unos 15 ms y guardarlo, unos 10 ms más. |
+
+### `WINDOW_MIN_FRAME_DELAY_MS = 1`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Espera mínima de `cv2.waitKey`, en milisegundos, cuando el proceso va con retraso. |
+| **Dónde** | `autopilot/config.py` → `main.py` · `calculate_frame_delay_ms` |
+| **Por qué** | `imshow` solo refresca la ventana cuando se llama a `waitKey`, así que hay que llamarla siempre. 1 ms es lo mínimo: con 0 o un valor negativo esperaría una tecla indefinidamente. |
+| **Situación del vídeo** | Fotogramas en los que el proceso tarda más de 33 ms. |
 
 ### `WINDOW_EXIT_KEY = "q"`
 
@@ -370,20 +379,48 @@ dando candidatos, porque son bordes tan largos y marcados como la marca; los des
 | **Por qué** | Convención habitual en los ejemplos de OpenCV. `ord(...)` la convierte en el código que devuelve `waitKey`. |
 | **Situación del vídeo** | — |
 
+### `MILLISECONDS_PER_SECOND = 1000`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Conversión de segundos a milisegundos. |
+| **Dónde** | `autopilot/config.py` → `main.py` · `calculate_frame_delay_ms` |
+| **Por qué** | `time.perf_counter` mide en segundos y `cv2.waitKey` espera en milisegundos. |
+| **Situación del vídeo** | — |
+
+### `OUTPUT_VIDEO_CODEC = "mp4v"`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Códec (MPEG-4) con el que se comprime el vídeo guardado. |
+| **Dónde** | `autopilot/config.py` → `main.py` · `open_output_video` |
+| **Por qué** | Es el habitual para `.mp4` en OpenCV y viene incluido en `opencv-python`, sin instalar nada más. |
+| **Situación del vídeo** | — |
+
 ### Llamadas en `main.py`
 
 - `argparse`: la ruta del vídeo es un argumento obligatorio, nunca una ruta escrita en el código
-  (`CONTRATO.md` §3). Se convierte a `pathlib.Path`.
+  (`CONTRATO.md` §3). Se convierte a `pathlib.Path`. `--output` es opcional: sin él no se guarda nada.
+  Si coincide con la entrada, se termina antes de abrirla para no sobrescribir el original.
 - `cv2.VideoCapture(str(video_path))`: se pasa como `str` porque es lo que espera la API. Si
   `isOpened()` es falso, se termina con `SystemExit` y un mensaje claro, en vez de fallar más
   adelante con un fotograma vacío.
 - `capture.get(cv2.CAP_PROP_FRAME_WIDTH)` y `capture.get(cv2.CAP_PROP_FRAME_HEIGHT)`: tamaño del
   fotograma, leído una sola vez para construir la máscara de la ROI y el tracker. Devuelven `float`;
   se pasan a `int`.
+- `capture.get(cv2.CAP_PROP_FPS)`: fotogramas por segundo del vídeo de entrada; marcan la velocidad de
+  la ventana y la del vídeo guardado.
+- `cv2.VideoWriter(filename=..., fourcc=..., fps=..., frameSize=...)`: abre el vídeo de salida con los
+  fps y el tamaño `(ancho, alto)` de la entrada; `write` descarta los fotogramas de otro tamaño.
+  `cv2.VideoWriter.fourcc(*OUTPUT_VIDEO_CODEC)` convierte las cuatro letras del códec en el entero que
+  espera. No crea carpetas ni lanza excepciones: por eso se usa antes `mkdir` y se comprueba `isOpened()`.
+- `writer.write(result_frame)`: añade al vídeo el mismo fotograma que se muestra.
+- `time.perf_counter()`: reloj de alta resolución que nunca retrocede, para medir el tiempo transcurrido.
 - `capture.read()` devuelve `(is_frame_read, frame)`; cuando es falso, se ha llegado al final.
 - `cv2.imshow(winname=WINDOW_NAME, mat=...)`: muestra el fotograma con el resultado dibujado.
-- `try/finally` con `capture.release()` y `cv2.destroyAllWindows()`: libera el vídeo y cierra la
-  ventana aunque se salga con la tecla o haya un error.
+- `try/finally` con `capture.release()`, `writer.release()` y `cv2.destroyAllWindows()`: libera los
+  vídeos y cierra la ventana aunque se salga con la tecla o haya un error. Sin `writer.release()`, el
+  `.mp4` quedaría sin cerrar y no se podría abrir.
 
 ---
 
