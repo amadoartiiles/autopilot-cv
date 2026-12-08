@@ -204,8 +204,29 @@ Con suavizado 5×5:
 
 ## Hough y candidatos
 
-Los valores de Hough son **provisionales** (esqueleto) y se ajustan en A3. En A4 descartamos los
+Los valores de Hough están confirmados con medidas en la tarea A3 (issue #21). En A4 descartamos los
 segmentos cuya inclinación no puede ser la de la marca derecha.
+
+### Cómo se han medido (A3)
+
+Usamos los 28 fotogramas anotados y las medidas de A2 (ver **Canny**). Probamos juntas 180 combinaciones
+de votos (10–40), longitud mínima (10–60) y hueco máximo (5–30), porque los tres parámetros se compensan:
+un hueco mayor alarga los segmentos y hace que superen antes la longitud mínima. Los finalistas se
+ejecutaron en los 3154 fotogramas con el seguimiento de J2. El **temblor** es lo que se mueve `bottom_x`
+de un fotograma al siguiente; damos el percentil 95.
+
+| Votos / longitud / hueco | Candidatos fuera de la marca | Marca cubierta (media) | Temblor en todo el vídeo | Temblor en la discontinua (f1800–f1860) |
+|---|---|---|---|---|
+| 20/20/10 (provisional) | 37 | 93,2 % | 7,2 px | 10,4 px |
+| **25/20/15** | **29** | **94,3 %** | **6,8 px** | **12,8 px** |
+| 25/30/20 | 23 | 94,8 % | 6,8 px | 12,1 px |
+| 30/20/20 | 26 | 94,9 % | 6,6 px | 10,7 px |
+
+Con las cuatro hay 0 fotogramas sin candidatos y la línea solo se pierde en uno (f1918, cambio de carril).
+Elegimos 25/20/15 por su margen: al pasar cualquiera de los tres parámetros al valor contiguo del barrido,
+ningún fotograma anotado pierde más de 10 puntos de marca cubierta respecto a los valores provisionales.
+A cambio, la línea tiembla algo más en la discontinua. Las flechas, la bifurcación y el quitamiedos siguen
+dando candidatos, porque son bordes tan largos y marcados como la marca; los descarta el seguimiento.
 
 ### Técnica: transformada de Hough probabilística (`HoughLinesP`)
 
@@ -222,7 +243,7 @@ segmentos cuya inclinación no puede ser la de la marca derecha.
 |---|---|
 | **Qué** | Resolución en distancia del acumulador, en píxeles. |
 | **Dónde** | `autopilot/config.py` → `autopilot/detection.py` · `find_right_line_candidates` |
-| **Por qué** | 1 píxel es la resolución de la imagen: no tiene sentido una más fina, y una más gruesa juntaría la marca con bordes cercanos paralelos (las dos líneas de la doble marca blanca). |
+| **Por qué** | 1 píxel es la resolución de la imagen: no tiene sentido una más fina, y una más gruesa juntaría la marca con bordes cercanos paralelos (las dos líneas de la doble marca blanca). En A3, con 2 píxeles aumentan los candidatos fuera de la marca con 1° de resolución angular (por ejemplo, de 26 a 41 con 25/20/20). |
 | **Situación del vídeo** | Todos. |
 
 ### `HOUGH_THETA_DEGREES = 1` → `HOUGH_THETA_RADIANS`
@@ -231,17 +252,17 @@ segmentos cuya inclinación no puede ser la de la marca derecha.
 |---|---|
 | **Qué** | Resolución angular del acumulador. Se define en grados para que se lea y se convierte con `math.radians`, porque OpenCV la espera en radianes. |
 | **Dónde** | `autopilot/config.py` → `autopilot/detection.py` · `find_right_line_candidates` |
-| **Por qué** | 1° distingue sin problema la inclinación de la marca de la de otros bordes y mantiene el acumulador pequeño (180 ángulos). |
+| **Por qué** | 1° distingue sin problema la inclinación de la marca de la de otros bordes y mantiene el acumulador pequeño (180 ángulos). En A3 probamos también 0,5° y 2°, y ninguno mejora de forma consistente. |
 | **Situación del vídeo** | Todos. |
 
-### `HOUGH_VOTE_THRESHOLD = 20`
+### `HOUGH_VOTE_THRESHOLD = 25`
 
 | Campo | Contenido |
 |---|---|
 | **Qué** | Votos mínimos en el acumulador para aceptar una recta (`threshold`). |
 | **Dónde** | `autopilot/config.py` → `autopilot/detection.py` · `find_right_line_candidates` |
-| **Por qué** | Equivale aproximadamente a pedir 20 píxeles de borde alineados. Bajo a propósito para el esqueleto: preferimos que sobren candidatos (los descartan A4 y el seguimiento) a que falte la marca en los trazos cortos de la discontinua. Provisional. |
-| **Situación del vídeo** | Discontinua (f1800–1860). |
+| **Por qué** | Equivale aproximadamente a pedir 25 píxeles de borde alineados. **Por qué no menos:** con 20, longitud 20 y hueco 15 hay más candidatos fuera de la marca (39 frente a 29). **Por qué no más:** en una curva los píxeles no caen en la misma recta y los votos se reparten; con hueco 20, a partir de 32 votos (30 aún no) f2231 pierde más de 10 puntos de marca cubierta. |
+| **Situación del vídeo** | Curva de la vía de salida (f2231). |
 
 ### `HOUGH_MIN_LINE_LENGTH = 20`
 
@@ -249,16 +270,16 @@ segmentos cuya inclinación no puede ser la de la marca derecha.
 |---|---|
 | **Qué** | Longitud mínima en píxeles de un segmento devuelto (`minLineLength`). |
 | **Dónde** | `autopilot/config.py` → `autopilot/detection.py` · `find_right_line_candidates` |
-| **Por qué** | Descarta trocitos de borde de la textura del asfalto sin perder los trazos de la discontinua lejos del coche, que miden pocas decenas de píxeles. Provisional. |
+| **Por qué** | Descarta trocitos de borde de la textura del asfalto sin perder los trazos de la discontinua lejos del coche, que miden pocas decenas de píxeles. **Por qué no más:** alargarla elimina esos trazos; con 20 votos y hueco 10, pasar de 20 a 60 baja la marca cubierta en f1860 del 72 % al 28 %. **Por qué no menos:** con 25 votos y hueco 15, bajar a 15 no reduce los candidatos fuera de la marca (30 frente a 29) ni mejora la cobertura (94,5 % frente a 94,3 %). |
 | **Situación del vídeo** | Discontinua y cebreado (~f2040). |
 
-### `HOUGH_MAX_LINE_GAP = 10`
+### `HOUGH_MAX_LINE_GAP = 15`
 
 | Campo | Contenido |
 |---|---|
 | **Qué** | Hueco máximo en píxeles entre dos tramos de borde para unirlos en un solo segmento (`maxLineGap`). |
 | **Dónde** | `autopilot/config.py` → `autopilot/detection.py` · `find_right_line_candidates` |
-| **Por qué** | Une los cortes pequeños que deja Canny dentro de una misma marca. Es pequeño frente al hueco entre trazos de la discontinua: unirlos se valorará en A3 junto con el seguimiento. Provisional. |
+| **Por qué** | Une los cortes pequeños que deja Canny dentro de una misma marca: con 25 votos y longitud 20, pasar de 10 a 15 sube la marca cubierta del 92,9 % al 94,3 %. **Por qué no más:** un hueco mayor une en diagonal más trazos lejanos de la discontinua. Con 15 ya ocurre en los más lejanos, donde los trazos están muy juntos por la perspectiva, así que ahí parte de la subida de marca cubierta es artificial. |
 | **Situación del vídeo** | Discontinua. |
 
 ### Técnica: descartar segmentos por inclinación (A4)
@@ -331,14 +352,23 @@ segmentos cuya inclinación no puede ser la de la marca derecha.
 | **Por qué** | `cv2.imshow` identifica la ventana por su nombre; usar siempre la misma constante hace que cada fotograma se pinte en la misma ventana en vez de abrir una nueva. |
 | **Situación del vídeo** | Todos. |
 
-### `WINDOW_FRAME_DELAY_MS = 1`
+### Técnica: reproducción a la velocidad del vídeo (A5)
 
 | Campo | Contenido |
 |---|---|
-| **Qué** | Milisegundos que `cv2.waitKey` espera una tecla tras mostrar cada fotograma. |
-| **Dónde** | `autopilot/config.py` → `main.py` · `is_exit_requested` |
-| **Por qué** | `imshow` solo refresca la ventana cuando se llama a `waitKey`. 1 ms es la espera mínima (0 esperaría indefinidamente): el vídeo avanza tan rápido como se procesa. Para verlo a velocidad real habría que esperar ≈ 1000 / 30 fps = 33 ms menos el tiempo de proceso; se decide en A5. |
-| **Situación del vídeo** | Todos. |
+| **Qué** | Tras mostrar `n` fotogramas deben haber pasado `n / fps` segundos desde el inicio; `cv2.waitKey` espera lo que falte para llegar a ese instante. |
+| **Dónde** | `main.py` · `calculate_frame_delay_ms` |
+| **Por qué** | Así se ve a velocidad real. Una espera fija se sumaría al tiempo de proceso, que varía, y el retraso se acumularía; midiendo desde el inicio, cada fotograma corrige el desfase del anterior. |
+| **Situación del vídeo** | Todos. A 30 fps hay 33 ms por fotograma; procesarlo cuesta unos 15 ms y guardarlo, unos 10 ms más. |
+
+### `WINDOW_MIN_FRAME_DELAY_MS = 1`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Espera mínima de `cv2.waitKey`, en milisegundos, cuando el proceso va con retraso. |
+| **Dónde** | `autopilot/config.py` → `main.py` · `calculate_frame_delay_ms` |
+| **Por qué** | `imshow` solo refresca la ventana cuando se llama a `waitKey`, así que hay que llamarla siempre. 1 ms es lo mínimo: con 0 o un valor negativo esperaría una tecla indefinidamente. |
+| **Situación del vídeo** | Fotogramas en los que el proceso tarda más de 33 ms. |
 
 ### `WINDOW_EXIT_KEY = "q"`
 
@@ -349,20 +379,48 @@ segmentos cuya inclinación no puede ser la de la marca derecha.
 | **Por qué** | Convención habitual en los ejemplos de OpenCV. `ord(...)` la convierte en el código que devuelve `waitKey`. |
 | **Situación del vídeo** | — |
 
+### `MILLISECONDS_PER_SECOND = 1000`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Conversión de segundos a milisegundos. |
+| **Dónde** | `autopilot/config.py` → `main.py` · `calculate_frame_delay_ms` |
+| **Por qué** | `time.perf_counter` mide en segundos y `cv2.waitKey` espera en milisegundos. |
+| **Situación del vídeo** | — |
+
+### `OUTPUT_VIDEO_CODEC = "mp4v"`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Códec (MPEG-4) con el que se comprime el vídeo guardado. |
+| **Dónde** | `autopilot/config.py` → `main.py` · `open_output_video` |
+| **Por qué** | Es el habitual para `.mp4` en OpenCV y viene incluido en `opencv-python`, sin instalar nada más. |
+| **Situación del vídeo** | — |
+
 ### Llamadas en `main.py`
 
 - `argparse`: la ruta del vídeo es un argumento obligatorio, nunca una ruta escrita en el código
-  (`CONTRATO.md` §3). Se convierte a `pathlib.Path`.
+  (`CONTRATO.md` §3). Se convierte a `pathlib.Path`. `--output` es opcional: sin él no se guarda nada.
+  Si coincide con la entrada, se termina antes de abrirla para no sobrescribir el original.
 - `cv2.VideoCapture(str(video_path))`: se pasa como `str` porque es lo que espera la API. Si
   `isOpened()` es falso, se termina con `SystemExit` y un mensaje claro, en vez de fallar más
   adelante con un fotograma vacío.
 - `capture.get(cv2.CAP_PROP_FRAME_WIDTH)` y `capture.get(cv2.CAP_PROP_FRAME_HEIGHT)`: tamaño del
   fotograma, leído una sola vez para construir la máscara de la ROI y el tracker. Devuelven `float`;
   se pasan a `int`.
+- `capture.get(cv2.CAP_PROP_FPS)`: fotogramas por segundo del vídeo de entrada; marcan la velocidad de
+  la ventana y la del vídeo guardado.
+- `cv2.VideoWriter(filename=..., fourcc=..., fps=..., frameSize=...)`: abre el vídeo de salida con los
+  fps y el tamaño `(ancho, alto)` de la entrada; `write` descarta los fotogramas de otro tamaño.
+  `cv2.VideoWriter.fourcc(*OUTPUT_VIDEO_CODEC)` convierte las cuatro letras del códec en el entero que
+  espera. No crea carpetas ni lanza excepciones: por eso se usa antes `mkdir` y se comprueba `isOpened()`.
+- `writer.write(result_frame)`: añade al vídeo el mismo fotograma que se muestra.
+- `time.perf_counter()`: reloj de alta resolución que nunca retrocede, para medir el tiempo transcurrido.
 - `capture.read()` devuelve `(is_frame_read, frame)`; cuando es falso, se ha llegado al final.
 - `cv2.imshow(winname=WINDOW_NAME, mat=...)`: muestra el fotograma con el resultado dibujado.
-- `try/finally` con `capture.release()` y `cv2.destroyAllWindows()`: libera el vídeo y cierra la
-  ventana aunque se salga con la tecla o haya un error.
+- `try/finally` con `capture.release()`, `writer.release()` y `cv2.destroyAllWindows()`: libera los
+  vídeos y cierra la ventana aunque se salga con la tecla o haya un error. Sin `writer.release()`, el
+  `.mp4` quedaría sin cerrar y no se podría abrir.
 
 ---
 
@@ -481,7 +539,7 @@ cuando la pérdida se prolonga.
 |---|---|
 | **Qué** | Guardar las últimas `N` detecciones reales en `line_history` (`collections.deque`) y devolver en `TrackedLine` la media ponderada linealmente (pesos `1, 2, ..., k`) de `bottom_x` y `top_x`. |
 | **Dónde** | `autopilot/tracking.py` · `compute_smoothed_coordinates`, `RightLineTracker.update` |
-| **Por qué** | Aunque J2 elimina los saltos entre bordes, en la discontinua (f1800–f1860) los trazos entran y salen de la ROI y la línea todavía tiembla 4,72 px de mediana (p95 = 10,4 px). Promediar con pesos crecientes `1..k` hace que los fotogramas más recientes manden más (en ventana de 5, el último fotograma pesa 5/15 = 33 % y el más antiguo 1/15 = 7 %), recortando el temblor casi tanto como una media uniforme pero con un ~33 % menos de retraso en curvas y cambio de carril. La asociación de J2 sigue comparando contra la última detección real sin suavizar (`line_history[-1]`) para no meter retraso en la búsqueda, y si se pierde la línea el historial se vacía (`clear()`) para no promediar la marca vieja con la nueva tras el cambio de carril (f1918–f1919). |
+| **Por qué** | Aunque J2 elimina los saltos entre bordes, en la discontinua (f1800–f1860) los trazos entran y salen de la ROI y la línea todavía tiembla 4,26 px de mediana (p95 = 12,8 px). Promediar con pesos crecientes `1..k` hace que los fotogramas más recientes manden más (en ventana de 5, el último fotograma pesa 5/15 = 33 % y el más antiguo 1/15 = 7 %), recortando el temblor casi tanto como una media uniforme pero con un ~34 % menos de retraso en curvas y cambio de carril. La asociación de J2 sigue comparando contra la última detección real sin suavizar (`line_history[-1]`) para no meter retraso en la búsqueda, y si se pierde la línea el historial se vacía (`clear()`) para no promediar la marca vieja con la nueva tras el cambio de carril (f1918–f1919). |
 | **Situación del vídeo** | Discontinua (f1800–f1860), recta (f100–f400), curvas cerradas (f2150–f2300) y cambio de carril (f1920–f1980). |
 
 ### `TRACKING_SMOOTHING_WINDOW_SIZE = 5`
@@ -490,7 +548,7 @@ cuando la pérdida se prolonga.
 |---|---|
 | **Qué** | Número máximo de fotogramas recientes en `line_history` para el suavizado temporal (5 fotogramas ≈ 0,17 s a 30 fps). |
 | **Dónde** | `autopilot/config.py` → `autopilot/tracking.py` · `RightLineTracker.__init__` |
-| **Por qué** | Midiendo el vídeo completo (J2 sin suavizado vs media ponderada lineal con N = 3..10): con N = 5 el temblor en la discontinua (f1800–f1860) baja de 4,72 px a 2,30 px de mediana (p95 de 10,4 px a 4,1 px, −61 %), en la recta (f100–f400) el p95 baja de 4,02 px a 2,26 px (−44 %; máximo 3,8 px) y en todo el vídeo la mediana baja de 1,51 px a 1,06 px (p95 de 7,2 px a 4,5 px, máximo 15,0 px y 0/3151 saltos > 20 px). Al mismo tiempo el retraso respecto a la marca real sigue siendo pequeño: 3,2 px de mediana en la curva cerrada (f2150–f2300), 2,2 px en la vía de salida (f2500–f2700) y 8,7 px en el cambio de carril (f1920–f1980), frente a los 4,7 px / 3,3 px / 13,6 px de una media uniforme con el mismo N = 5. Con N = 3 suaviza menos en la discontinua (p95 = 5,8 px) y con N ≥ 7 el retraso en curvas y cambio de carril ya se nota visualmente (p95 > 25 px). |
+| **Por qué** | Midiendo el vídeo completo sobre el Hough actual 25/20/15 (J2 sin suavizado vs media ponderada lineal con N = 3..10, en px de `bottom_x`): con N = 5 el temblor en la discontinua (f1800–f1860) baja de 4,26 px a 2,10 px de mediana (p95 de 12,8 px a 4,9 px, −62 %), en la recta (f100–f400) el p95 baja de 3,79 px a 2,17 px (−43 %; máximo 3,9 px) y en todo el vídeo la mediana baja de 1,45 px a 1,01 px (p95 de 6,8 px a 4,45 px, máximo 14,8 px y 0/3151 saltos > 20 px frente a 2/3151 sin suavizar). Al mismo tiempo el retraso mediano respecto a la marca real sigue siendo pequeño: 3,2 px en la curva cerrada (f2150–f2300), 2,1 px en la vía de salida (f2500–f2700) y 8,3 px en el cambio de carril (f1920–f1980), frente a los 4,8 px / 3,1 px / 12,9 px de una media uniforme con el mismo N = 5. Con N = 3 suaviza menos en la discontinua (p95 = 6,2 px) y con N ≥ 7 el temblor apenas mejora (p95 global 4,3 px con N = 7) mientras el retraso crece de forma apreciable: con N = 7 el p95 del retraso sube de 7,0 px a 10,6 px en la curva cerrada (f2150–f2300) y de 17,0 px a 22,1 px en el cambio de carril (f1920–f1980), y a partir de N = 8 supera los 25 px. |
 | **Situación del vídeo** | Todos; compromiso medido entre estabilidad en la discontinua (f1800–f1860) y respuesta rápida en curvas (f2150–f2300) y cambio de carril (f1920–f1980). |
 
 ### Técnica: estimación en pérdidas breves y recuperación completa (J4)
