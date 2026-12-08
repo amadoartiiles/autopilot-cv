@@ -430,8 +430,9 @@ En J1 (issue #9) proyectamos cada segmento sobre las dos horizontales de referen
 `top_x` y ángulo) y juntamos en un solo grupo los trozos del mismo borde. En J2 (issue #11)
 añadimos memoria del fotograma anterior para asociar la misma línea entre fotogramas y seguir
 siempre el borde izquierdo (menor `bottom_x`) de la doble línea blanca. En J3 (issue #15)
-suavizamos `bottom_x` y `top_x` con una media móvil ponderada de los últimos fotogramas. La
-estimación al perder la marca (J4) viene después.
+suavizamos `bottom_x` y `top_x` con una media móvil ponderada de los últimos fotogramas. En J4
+(issue #16) añadimos estimación temporal durante pérdidas breves y recuperación sobre toda la ROI
+cuando la pérdida se prolonga.
 
 ### Interfaz: `TrackedLine` y `RightLineTracker.update`
 
@@ -484,8 +485,8 @@ estimación al perder la marca (J4) viene después.
 |---|---|
 | **Qué** | Guardar en `RightLineTracker` el historial de candidatos seguidos (`line_history`), usar el último (`line_history[-1]`) para aceptar solo los candidatos cercanos a esa posición en `(bottom_x, top_x)` y elegir siempre el borde izquierdo (menor `bottom_x`) cuando la marca blanca genera dos bordes paralelos. |
 | **Dónde** | `autopilot/tracking.py` · `RightLineTracker.update`, `select_initial_candidate`, `select_associated_candidate`, `select_left_edge_candidate` |
-| **Por qué** | Al agrupar en J1, los dos bordes de la banda blanca (izquierdo y derecho) acumulan longitudes parecidas y el tracker sin memoria alterna entre ambos (131/300 saltos > 20 px en la recta f100–f400 y 1230/3153 en todo el vídeo), además de saltar a la bifurcación (f1645) o a las flechas pintadas (f2040). Recordar el fotograma anterior impide esos saltos porque la marca real se desplaza poco de un fotograma a otro (mediana 1,5 px y p99 12 px en `bottom_x`), mientras que una bifurcación o una flecha están a más de 85–250 px. Como los dos bordes de la banda blanca son casi paralelos (el ángulo solo no los distingue), al empezar o tras perder la línea buscamos si el grupo más largo tiene un borde paralelo a su izquierda y elegimos ese; también comprobamos ese par al asociar (solo si el elegido no tiene ya un borde paralelo a su derecha, para no saltar desde el borde izquierdo hacia una flecha cercana como en f2382). En los 3154 fotogramas del vídeo los saltos > 20 px bajan de 131/300 a 0/300 en la recta (f100–f400), de 22/100 a 0/100 en la bifurcación (f1600–f1700), de 33/60 a 0/60 en la discontinua (f1800–f1860), de 54/100 a 0/100 en las flechas (f2000–f2100) y de 1230/3153 (39 %) a 10/3151 (0,3 %) en todo el vídeo, con un único fotograma sin detección (f1918: en pleno cambio de carril ningún candidato encaja con la discontinua anterior, aunque sigue dentro de la ROI; al buscar de nuevo en toda la ROI, en f1919 se elige la nueva marca derecha). |
-| **Situación del vídeo** | Todos: elimina el baile entre bordes en recta y curvas, evita la bifurcación (f1650) y las flechas (f2020, f2040, f2200, f2382), y suelta la marca vieja para coger la nueva en el cambio de carril (f1918–f1919). |
+| **Por qué** | Al agrupar en J1, los dos bordes de la banda blanca (izquierdo y derecho) acumulan longitudes parecidas y el tracker sin memoria alterna entre ambos (131/300 saltos > 20 px en la recta f100–f400 y 1230/3153 en todo el vídeo), además de saltar a la bifurcación (f1645) o a las flechas pintadas (f2040). Recordar el fotograma anterior impide esos saltos porque la marca real se desplaza poco de un fotograma a otro (mediana 1,5 px y p99 12 px en `bottom_x`), mientras que una bifurcación o una flecha están a más de 85–250 px. Como los dos bordes de la banda blanca son casi paralelos (el ángulo solo no los distingue), al empezar o tras perder la línea buscamos si el grupo más largo tiene un borde paralelo a su izquierda y elegimos ese; también comprobamos ese par al asociar (solo si el elegido no tiene ya un borde paralelo a su derecha, para no saltar desde el borde izquierdo hacia una flecha cercana como en f2382). En los 3154 fotogramas del vídeo los saltos > 20 px bajan de 131/300 a 0/300 en la recta (f100–f400), de 22/100 a 0/100 en la bifurcación (f1600–f1700), de 33/60 a 0/60 en la discontinua (f1800–f1860), de 54/100 a 0/100 en las flechas (f2000–f2100) y de 1230/3153 (39 %) a 10/3151 (0,3 %) en todo el vídeo, con un único fotograma sin detección en J2 antes de añadir J4 (f1918: en pleno cambio de carril ningún candidato encaja con la discontinua anterior, aunque sigue dentro de la ROI; sin estimación, al buscar de nuevo en toda la ROI en f1919 se elige la nueva marca derecha, mientras que con J4 y `K = 3` ese traspaso pasa a f1926–f1927). |
+| **Situación del vídeo** | Todos: elimina el baile entre bordes en recta y curvas, evita la bifurcación (f1650) y las flechas (f2020, f2040, f2200, f2382), y suelta la marca vieja para coger la nueva en el cambio de carril (f1926–f1927 con J4; f1918–f1919 antes de J4). |
 
 ### `TRACKING_ASSOCIATION_MAX_BOTTOM_X_RATIO = 0.03` y `TRACKING_ASSOCIATION_MAX_TOP_X_RATIO = 0.025`
 
@@ -512,7 +513,7 @@ estimación al perder la marca (J4) viene después.
 | **Qué** | Separación máxima en `bottom_x` (8 % del ancho, ~102 px en 1280 p) y en `top_x` (2 %, ~26 px) entre el borde izquierdo y el derecho de una misma marca blanca. La separación mínima en `bottom_x` reutiliza `TRACKING_GROUP_MAX_BOTTOM_X_RATIO` (0,02, ~26 px), porque dos trozos más cercanos ya se juntaron en el mismo grupo en J1. |
 | **Dónde** | `autopilot/config.py` → `autopilot/tracking.py` · `RightLineTracker.__init__`, `is_parallel_double_edge` |
 | **Por qué** | Midiendo los 3110 fotogramas con ambos bordes visibles, la separación en `bottom_x` va de ~33 px en la vía de salida (f2600, p01 = 33,5 px) y ~40 px en recta (f200) hasta ~88–93 px en la discontinua gruesa (f1830, p99 = 92,5 px); en `top_x` la mediana es 9,2 px y el percentil 99 es 21,3 px. Con 0,08 y 0,02 reconocemos ambos bordes en todos los tramos sin confundir la marca con una bifurcación (~250–340 px) ni con una flecha lejana (~155–220 px en f2020 y f2040). |
-| **Situación del vídeo** | Inicio del vídeo (f0), discontinua gruesa (f1830), vía de salida (f2600) y recuperación tras cambio de carril (f1919). |
+| **Situación del vídeo** | Inicio del vídeo (f0), discontinua gruesa (f1830), vía de salida (f2600) y recuperación tras cambio de carril (f1927). |
 
 ### `TRACKING_DOUBLE_EDGE_MAX_ANGLE_DIFF_DEGREES = 8.0`
 
@@ -530,7 +531,7 @@ estimación al perder la marca (J4) viene después.
 | **Qué** | Longitud mínima de un borde paralelo respecto al candidato de referencia (50 %) para considerarlo el otro borde de la misma marca. |
 | **Dónde** | `autopilot/config.py` → `autopilot/tracking.py` · `RightLineTracker.__init__`, `has_parallel_right_edge`, `select_left_edge_candidate` |
 | **Por qué** | Ambos bordes recorren la misma banda blanca, así que tienen longitudes parecidas: en el 99 % de los fotogramas con doble borde, el izquierdo mide al menos el 51 % del derecho (mediana 101 %). Pedir al menos la mitad (0,5) evita que un trozo corto de ruido o una punta curvada al lado de la marca se confunda con un borde paralelo. Probando la selección inicial de forma independiente en los 3153 fotogramas detectados, elige el borde izquierdo correcto en el 96,6 % de los fotogramas. |
-| **Situación del vídeo** | Todos, en especial adquisición inicial (f0, f1919) y curvas con fragmentos cortos al lado de la marca (f1500, f2200). |
+| **Situación del vídeo** | Todos, en especial adquisición inicial (f0, f1927) y curvas con fragmentos cortos al lado de la marca (f1500, f2200). |
 
 ### Técnica: suavizado temporal con media móvil ponderada (J3)
 
@@ -538,7 +539,7 @@ estimación al perder la marca (J4) viene después.
 |---|---|
 | **Qué** | Guardar las últimas `N` detecciones reales en `line_history` (`collections.deque`) y devolver en `TrackedLine` la media ponderada linealmente (pesos `1, 2, ..., k`) de `bottom_x` y `top_x`. |
 | **Dónde** | `autopilot/tracking.py` · `compute_smoothed_coordinates`, `RightLineTracker.update` |
-| **Por qué** | Aunque J2 elimina los saltos entre bordes, en la discontinua (f1800–f1860) los trazos entran y salen de la ROI y la línea todavía tiembla 4,26 px de mediana (p95 = 12,8 px). Promediar con pesos crecientes `1..k` hace que los fotogramas más recientes manden más (en ventana de 5, el último fotograma pesa 5/15 = 33 % y el más antiguo 1/15 = 7 %), recortando el temblor casi tanto como una media uniforme pero con un ~34 % menos de retraso en curvas y cambio de carril. La asociación de J2 sigue comparando contra la última detección real sin suavizar (`line_history[-1]`) para no meter retraso en la búsqueda, y si se pierde la línea el historial se vacía (`clear()`) para no promediar la marca vieja con la nueva tras el cambio de carril (f1918–f1919). |
+| **Por qué** | Aunque J2 elimina los saltos entre bordes, en la discontinua (f1800–f1860) los trazos entran y salen de la ROI y la línea todavía tiembla 4,26 px de mediana (p95 = 12,8 px). Promediar con pesos crecientes `1..k` hace que los fotogramas más recientes manden más (en ventana de 5, el último fotograma pesa 5/15 = 33 % y el más antiguo 1/15 = 7 %), recortando el temblor casi tanto como una media uniforme pero con un ~34 % menos de retraso en curvas y cambio de carril. La asociación de J2 sigue comparando contra la última detección real sin suavizar (`line_history[-1]`) para no meter retraso en la búsqueda, y si se pierde la línea el historial se vacía (`clear()`) para no promediar la marca vieja con la nueva tras el cambio de carril (f1926–f1927 con J4). |
 | **Situación del vídeo** | Discontinua (f1800–f1860), recta (f100–f400), curvas cerradas (f2150–f2300) y cambio de carril (f1920–f1980). |
 
 ### `TRACKING_SMOOTHING_WINDOW_SIZE = 5`
@@ -549,6 +550,24 @@ estimación al perder la marca (J4) viene después.
 | **Dónde** | `autopilot/config.py` → `autopilot/tracking.py` · `RightLineTracker.__init__` |
 | **Por qué** | Midiendo el vídeo completo sobre el Hough actual 25/20/15 (J2 sin suavizado vs media ponderada lineal con N = 3..10, en px de `bottom_x`): con N = 5 el temblor en la discontinua (f1800–f1860) baja de 4,26 px a 2,10 px de mediana (p95 de 12,8 px a 4,9 px, −62 %), en la recta (f100–f400) el p95 baja de 3,79 px a 2,17 px (−43 %; máximo 3,9 px) y en todo el vídeo la mediana baja de 1,45 px a 1,01 px (p95 de 6,8 px a 4,45 px, máximo 14,8 px y 0/3151 saltos > 20 px frente a 2/3151 sin suavizar). Al mismo tiempo el retraso mediano respecto a la marca real sigue siendo pequeño: 3,2 px en la curva cerrada (f2150–f2300), 2,1 px en la vía de salida (f2500–f2700) y 8,3 px en el cambio de carril (f1920–f1980), frente a los 4,8 px / 3,1 px / 12,9 px de una media uniforme con el mismo N = 5. Con N = 3 suaviza menos en la discontinua (p95 = 6,2 px) y con N ≥ 7 el temblor apenas mejora (p95 global 4,3 px con N = 7) mientras el retraso crece de forma apreciable: con N = 7 el p95 del retraso sube de 7,0 px a 10,6 px en la curva cerrada (f2150–f2300) y de 17,0 px a 22,1 px en el cambio de carril (f1920–f1980), y a partir de N = 8 supera los 25 px. |
 | **Situación del vídeo** | Todos; compromiso medido entre estabilidad en la discontinua (f1800–f1860) y respuesta rápida en curvas (f2150–f2300) y cambio de carril (f1920–f1980). |
+
+### Técnica: estimación en pérdidas breves y recuperación completa (J4)
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Contar fotogramas consecutivos sin detección (`missed_frames`): hasta `TRACKING_MAX_ESTIMATED_FRAMES` se mantiene la última posición suavizada con estado `TrackingStatus.ESTIMATED`; al superarlo se borra el historial, se devuelve `None` y al fotograma siguiente se vuelve a buscar en toda la ROI. |
+| **Dónde** | `autopilot/tracking.py` · `RightLineTracker.handle_missed_frame`, `RightLineTracker.build_tracked_line`, `RightLineTracker.update` |
+| **Por qué** | En una discontinua o ante un fallo puntual de detección (1–3 fotogramas), descartar el seguimiento al instante haría parpadear la línea y obligaría a reiniciar la búsqueda sin motivo. Manteniendo `line_history` durante unos pocos fotogramas, el sistema salva el hueco en `ESTIMATED` y vuelve a engancharse en `DETECTED` en cuanto reaparece la marca; si en cambio la marca ha desaparecido de verdad (cambio de carril), superar el límite limpia el historial para no dejar una línea fantasma y permite recuperar la marca del nuevo carril en el fotograma siguiente. En este vídeo la estimación tiene un coste en el cambio de carril: sin ella (`K = 0`) solo se pierde f1918 y en f1919 ya se coge la marca nueva, mientras que con `K = 3` se mantiene la discontinua vieja hasta f1925 y la marca nueva no se coge hasta f1927 (8 fotogramas ≈ 0,27 s más tarde). Aceptamos ese retraso a cambio de no perder la línea si la detección falla unos pocos fotogramas, algo que en este vídeo —donde f1918 es la única pérdida sin J4— hemos validado con cortes sintéticos. |
+| **Situación del vídeo** | Traspaso de carril con pérdida y recuperación (f1918–f1927) y robustez ante huecos breves de detección (probada con cortes sintéticos en recta, paso inferior, curvas cerradas, discontinua y vía de salida). |
+
+### `TRACKING_MAX_ESTIMATED_FRAMES = 3`
+
+| Campo | Contenido |
+|---|---|
+| **Qué** | Máximo de fotogramas consecutivos sin detección en los que se mantiene la línea en estado `ESTIMATED` antes de darla por perdida (3 fotogramas ≈ 0,10 s a 30 fps). |
+| **Dónde** | `autopilot/config.py` → `autopilot/tracking.py` · `RightLineTracker.__init__`, `RightLineTracker.handle_missed_frame` |
+| **Por qué** | Tiene dos cotas medidas sobre el vídeo con el Hough actual (25/20/15). Por arriba, al probar K = 0..15 en el cambio de carril, con K ≥ 5 la espera es tan larga que en f1928 el borde derecho de la discontinua vieja (`bottom_x` = 585,0 px) entra en la ventana de asociación del antiguo borde izquierdo (548,2 px en f1922) y vuelve a engancharse a la marca vieja hasta f1941, perdiéndola en f1942 y retrasando la recuperación de la nueva marca hasta f1943 (y un fotograma más por cada incremento de K). Con K = 4 ya no se engancha, pero queda justo en el límite del fallo (recuperación en f1928); bajando a K = 3 dejamos un fotograma de margen de seguridad y recuperamos directamente el borde izquierdo de la nueva marca continua un fotograma antes, en f1927 (`DET=3148`, `EST=5` en f1918, f1921 y f1923–f1925, `LOST=1` en f1926 sobre los 3154 fotogramas). Por abajo, 3 fotogramas (0,10 s) cubren pérdidas breves de detección con margen amplio dentro de la ventana de asociación (38,4 px en `bottom_x` y 32,0 px en `top_x`): tras 3 fotogramas sin detección (salto de 4 entre detecciones reales), el desplazamiento máximo de `bottom_x` es 13,9 px en recta (f100–f400), 14,4 px en paso inferior (f1150–f1300), 21,2 px en la primera curva cerrada (f1350–f1650), 25,3 px en discontinua (f1800–f1860), 25,0 px en la segunda curva cerrada (f2150–f2300) y 22,6 px en la vía de salida (f2500–f2700); inyectando cortes sintéticos de 3 fotogramas cada 4 en esos seis tramos, se reasocia en el 100 % de los casos (289/289). |
+| **Situación del vídeo** | Cambio de carril (f1918–f1927), discontinua (f1800–f1860) y curvas cerradas (f1350–f1650, f2150–f2300). |
 
 ### Funciones de `tracking.py`
 
@@ -581,12 +600,13 @@ estimación al perder la marca (J4) viene después.
   no quede en el borde derecho de un par paralelo. Si ninguno encaja, devuelven `None`.
 - **`compute_smoothed_coordinates`:** calcula la media ponderada linealmente (`1, 2, ..., k`) de
   `bottom_x` y `top_x` sobre las detecciones guardadas en `line_history`.
-- **`RightLineTracker.build_line_candidates`, `select_candidate` y `update`:** proyectan y agrupan
-  los segmentos del fotograma, eligen el candidato comparando contra la última detección real
-  (`line_history[-1]`) y devuelven la línea suavizada sobre `line_history`. Si se pierde la
-  asociación (como en f1918 durante el cambio de carril), `update` vacía `line_history` y devuelve
-  `None` para buscar de nuevo en toda la ROI al fotograma siguiente; la estimación durante pérdidas
-  breves llega en J4.
+- **`RightLineTracker.build_line_candidates`, `select_candidate`, `build_tracked_line`,
+  `handle_missed_frame` y `update`:** proyectan y agrupan los segmentos, eligen el candidato
+  comparando contra la última detección real (`line_history[-1]`) y devuelven la línea suavizada.
+  Si no hay candidato válido, `handle_missed_frame` incrementa `missed_frames`: hasta
+  `max_estimated_frames` devuelve la última línea suavizada como `ESTIMATED`; al superarlo vacía
+  `line_history`, pone `missed_frames` a cero y devuelve `None` para recuperar la línea buscando en
+  toda la ROI al fotograma siguiente.
 
 ---
 

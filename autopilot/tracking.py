@@ -14,6 +14,7 @@ from autopilot.config import (
     TRACKING_GROUP_MAX_ANGLE_DIFF_DEGREES,
     TRACKING_GROUP_MAX_BOTTOM_X_RATIO,
     TRACKING_GROUP_MAX_TOP_X_RATIO,
+    TRACKING_MAX_ESTIMATED_FRAMES,
     TRACKING_REFERENCE_BOTTOM_ROW,
     TRACKING_REFERENCE_TOP_ROW,
     TRACKING_SMOOTHING_WINDOW_SIZE,
@@ -315,6 +316,8 @@ class RightLineTracker:
             min_length_ratio=TRACKING_DOUBLE_EDGE_MIN_LENGTH_RATIO,
         )
         self.line_history: deque[LineCandidate] = deque(maxlen=TRACKING_SMOOTHING_WINDOW_SIZE)
+        self.max_estimated_frames = TRACKING_MAX_ESTIMATED_FRAMES
+        self.missed_frames = 0
 
     def build_line_candidates(self, candidates: list[Segment]) -> list[LineCandidate]:
         projected_segments = [
@@ -340,21 +343,34 @@ class RightLineTracker:
             self.double_edge_tolerance,
         )
 
-    def update(self, candidates: list[Segment]) -> TrackedLine | None:
-        grouped_candidates = self.build_line_candidates(candidates)
-        if not grouped_candidates:
-            self.line_history.clear()
-            return None
-        selected_candidate = self.select_candidate(grouped_candidates)
-        if selected_candidate is None:
-            self.line_history.clear()
-            return None
-        self.line_history.append(selected_candidate)
+    def build_tracked_line(self, status: TrackingStatus) -> TrackedLine:
         smoothed_bottom_x, smoothed_top_x = compute_smoothed_coordinates(self.line_history)
         return TrackedLine(
             bottom_x=smoothed_bottom_x,
             bottom_y=self.bottom_row,
             top_x=smoothed_top_x,
             top_y=self.top_row,
-            status=TrackingStatus.DETECTED,
+            status=status,
         )
+
+    def handle_missed_frame(self) -> TrackedLine | None:
+        if not self.line_history:
+            self.missed_frames = 0
+            return None
+        self.missed_frames += 1
+        if self.missed_frames <= self.max_estimated_frames:
+            return self.build_tracked_line(TrackingStatus.ESTIMATED)
+        self.line_history.clear()
+        self.missed_frames = 0
+        return None
+
+    def update(self, candidates: list[Segment]) -> TrackedLine | None:
+        grouped_candidates = self.build_line_candidates(candidates)
+        selected_candidate = (
+            self.select_candidate(grouped_candidates) if grouped_candidates else None
+        )
+        if selected_candidate is None:
+            return self.handle_missed_frame()
+        self.missed_frames = 0
+        self.line_history.append(selected_candidate)
+        return self.build_tracked_line(TrackingStatus.DETECTED)
