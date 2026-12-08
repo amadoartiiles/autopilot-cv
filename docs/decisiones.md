@@ -204,8 +204,29 @@ Con suavizado 5×5:
 
 ## Hough y candidatos
 
-Los valores de Hough son **provisionales** (esqueleto) y se ajustan en A3. En A4 descartamos los
+Los valores de Hough están confirmados con medidas en la tarea A3 (issue #21). En A4 descartamos los
 segmentos cuya inclinación no puede ser la de la marca derecha.
+
+### Cómo se han medido (A3)
+
+Usamos los 28 fotogramas anotados y las medidas de A2 (ver **Canny**). Probamos juntas 180 combinaciones
+de votos (10–40), longitud mínima (10–60) y hueco máximo (5–30), porque los tres parámetros se compensan:
+un hueco mayor alarga los segmentos y hace que superen antes la longitud mínima. Los finalistas se
+ejecutaron en los 3154 fotogramas con el seguimiento de J2. El **temblor** es lo que se mueve `bottom_x`
+de un fotograma al siguiente; damos el percentil 95.
+
+| Votos / longitud / hueco | Candidatos fuera de la marca | Marca cubierta (media) | Temblor en todo el vídeo | Temblor en la discontinua (f1800–f1860) |
+|---|---|---|---|---|
+| 20/20/10 (provisional) | 37 | 93,2 % | 7,2 px | 10,4 px |
+| **25/20/15** | **29** | **94,3 %** | **6,8 px** | **12,8 px** |
+| 25/30/20 | 23 | 94,8 % | 6,8 px | 12,1 px |
+| 30/20/20 | 26 | 94,9 % | 6,6 px | 10,7 px |
+
+Con las cuatro hay 0 fotogramas sin candidatos y la línea solo se pierde en uno (f1918, cambio de carril).
+Elegimos 25/20/15 por su margen: al pasar cualquiera de los tres parámetros al valor contiguo del barrido,
+ningún fotograma anotado pierde más de 10 puntos de marca cubierta respecto a los valores provisionales.
+A cambio, la línea tiembla algo más en la discontinua. Las flechas, la bifurcación y el quitamiedos siguen
+dando candidatos, porque son bordes tan largos y marcados como la marca; los descarta el seguimiento.
 
 ### Técnica: transformada de Hough probabilística (`HoughLinesP`)
 
@@ -222,7 +243,7 @@ segmentos cuya inclinación no puede ser la de la marca derecha.
 |---|---|
 | **Qué** | Resolución en distancia del acumulador, en píxeles. |
 | **Dónde** | `autopilot/config.py` → `autopilot/detection.py` · `find_right_line_candidates` |
-| **Por qué** | 1 píxel es la resolución de la imagen: no tiene sentido una más fina, y una más gruesa juntaría la marca con bordes cercanos paralelos (las dos líneas de la doble marca blanca). |
+| **Por qué** | 1 píxel es la resolución de la imagen: no tiene sentido una más fina, y una más gruesa juntaría la marca con bordes cercanos paralelos (las dos líneas de la doble marca blanca). En A3, con 2 píxeles aumentan los candidatos fuera de la marca con 1° de resolución angular (por ejemplo, de 26 a 41 con 25/20/20). |
 | **Situación del vídeo** | Todos. |
 
 ### `HOUGH_THETA_DEGREES = 1` → `HOUGH_THETA_RADIANS`
@@ -231,17 +252,17 @@ segmentos cuya inclinación no puede ser la de la marca derecha.
 |---|---|
 | **Qué** | Resolución angular del acumulador. Se define en grados para que se lea y se convierte con `math.radians`, porque OpenCV la espera en radianes. |
 | **Dónde** | `autopilot/config.py` → `autopilot/detection.py` · `find_right_line_candidates` |
-| **Por qué** | 1° distingue sin problema la inclinación de la marca de la de otros bordes y mantiene el acumulador pequeño (180 ángulos). |
+| **Por qué** | 1° distingue sin problema la inclinación de la marca de la de otros bordes y mantiene el acumulador pequeño (180 ángulos). En A3 probamos también 0,5° y 2°, y ninguno mejora de forma consistente. |
 | **Situación del vídeo** | Todos. |
 
-### `HOUGH_VOTE_THRESHOLD = 20`
+### `HOUGH_VOTE_THRESHOLD = 25`
 
 | Campo | Contenido |
 |---|---|
 | **Qué** | Votos mínimos en el acumulador para aceptar una recta (`threshold`). |
 | **Dónde** | `autopilot/config.py` → `autopilot/detection.py` · `find_right_line_candidates` |
-| **Por qué** | Equivale aproximadamente a pedir 20 píxeles de borde alineados. Bajo a propósito para el esqueleto: preferimos que sobren candidatos (los descartan A4 y el seguimiento) a que falte la marca en los trazos cortos de la discontinua. Provisional. |
-| **Situación del vídeo** | Discontinua (f1800–1860). |
+| **Por qué** | Equivale aproximadamente a pedir 25 píxeles de borde alineados. **Por qué no menos:** con 20, longitud 20 y hueco 15 hay más candidatos fuera de la marca (39 frente a 29). **Por qué no más:** en una curva los píxeles no caen en la misma recta y los votos se reparten; con hueco 20, a partir de 32 votos (30 aún no) f2231 pierde más de 10 puntos de marca cubierta. |
+| **Situación del vídeo** | Curva de la vía de salida (f2231). |
 
 ### `HOUGH_MIN_LINE_LENGTH = 20`
 
@@ -249,16 +270,16 @@ segmentos cuya inclinación no puede ser la de la marca derecha.
 |---|---|
 | **Qué** | Longitud mínima en píxeles de un segmento devuelto (`minLineLength`). |
 | **Dónde** | `autopilot/config.py` → `autopilot/detection.py` · `find_right_line_candidates` |
-| **Por qué** | Descarta trocitos de borde de la textura del asfalto sin perder los trazos de la discontinua lejos del coche, que miden pocas decenas de píxeles. Provisional. |
+| **Por qué** | Descarta trocitos de borde de la textura del asfalto sin perder los trazos de la discontinua lejos del coche, que miden pocas decenas de píxeles. **Por qué no más:** alargarla elimina esos trazos; con 20 votos y hueco 10, pasar de 20 a 60 baja la marca cubierta en f1860 del 72 % al 28 %. **Por qué no menos:** con 25 votos y hueco 15, bajar a 15 no reduce los candidatos fuera de la marca (30 frente a 29) ni mejora la cobertura (94,5 % frente a 94,3 %). |
 | **Situación del vídeo** | Discontinua y cebreado (~f2040). |
 
-### `HOUGH_MAX_LINE_GAP = 10`
+### `HOUGH_MAX_LINE_GAP = 15`
 
 | Campo | Contenido |
 |---|---|
 | **Qué** | Hueco máximo en píxeles entre dos tramos de borde para unirlos en un solo segmento (`maxLineGap`). |
 | **Dónde** | `autopilot/config.py` → `autopilot/detection.py` · `find_right_line_candidates` |
-| **Por qué** | Une los cortes pequeños que deja Canny dentro de una misma marca. Es pequeño frente al hueco entre trazos de la discontinua: unirlos se valorará en A3 junto con el seguimiento. Provisional. |
+| **Por qué** | Une los cortes pequeños que deja Canny dentro de una misma marca: con 25 votos y longitud 20, pasar de 10 a 15 sube la marca cubierta del 92,9 % al 94,3 %. **Por qué no más:** un hueco mayor une en diagonal más trazos lejanos de la discontinua. Con 15 ya ocurre en los más lejanos, donde los trazos están muy juntos por la perspectiva, así que ahí parte de la subida de marca cubierta es artificial. |
 | **Situación del vídeo** | Discontinua. |
 
 ### Técnica: descartar segmentos por inclinación (A4)
