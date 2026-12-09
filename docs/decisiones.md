@@ -297,8 +297,8 @@ dando candidatos, porque son bordes tan largos y marcados como la marca; los des
 |---|---|
 | **Qué** | Ángulo mínimo con la horizontal, en grados, para aceptar un segmento. |
 | **Dónde** | `autopilot/config.py` → `autopilot/detection.py` · `has_plausible_inclination` |
-| **Por qué** | La marca derecha está más tumbada durante el cambio de carril (f1919–f1960), cuando queda lejos a la derecha: la línea seguida baja a 15,8° y sus segmentos a 14°. Con 12° quedan 2° de margen; con 18° ya hay fotogramas sin ningún candidato (f1931). |
-| **Situación del vídeo** | Cambio de carril (f1919–f1960). |
+| **Por qué** | La marca derecha está más tumbada justo después del cambio de carril, cuando la nueva marca aparece lejos a la derecha: desde que se recupera (f1927, con J4) la línea seguida baja a 16,1° y sus segmentos a 16,0°, el mínimo de todo el vídeo. Con 12° quedan 4° de margen; con 18° hay fotogramas sin ningún candidato (f1932, f1934, f1937 y f1938) y la marca se vuelve a perder en f1940. |
+| **Situación del vídeo** | Recuperación tras el cambio de carril (f1927–f1960). |
 
 ### `CANDIDATE_MAX_ANGLE_DEGREES = 85`
 
